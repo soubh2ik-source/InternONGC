@@ -184,20 +184,6 @@ body {
   transform: translate3d(0, 0, 0) scale(1);
 }
 
-.ongc-rail-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background-color: var(--ongc-border-strong);
-  transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1), background-color 260ms ease;
-}
-
-.ongc-rail-dot.active {
-  width: 20px;
-  background-color: var(--ongc-coral);
-}
-
 /* Sequential child grid convergence keeping divide-x / divide-y borders 100% intact */
 .ongc-seq-grid > * {
   opacity: 0;

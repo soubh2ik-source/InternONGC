@@ -176,9 +176,7 @@ export function PlatformConvergenceStrip() {
     useTelemetry();
 
   const sectionRef = useRef<HTMLElement>(null);
-  const railFillRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<(HTMLAnchorElement | null)[]>([]);
-  const dotRefs = useRef<(HTMLSpanElement | null)[]>([]);
 
   const k201 = equipment.find((e) => e.id === 'k201');
   const unackCount = alarms.filter((a) => !a.ack && a.severity !== 'NORMAL').length;
@@ -256,7 +254,6 @@ export function PlatformConvergenceStrip() {
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reducedMotion) {
-      if (railFillRef.current) railFillRef.current.style.width = '100%';
       tileRefs.current.forEach((el) => {
         if (!el) return;
         el.style.opacity = '1';
@@ -286,16 +283,6 @@ export function PlatformConvergenceStrip() {
       if (Math.abs(targetP - smoothP) < 0.001) {
         smoothP = targetP;
       }
-
-      if (railFillRef.current) {
-        railFillRef.current.style.width = `${(smoothP * 100).toFixed(1)}%`;
-      }
-
-      const activeMilestones = Math.round(smoothP * (modules.length - 1));
-      dotRefs.current.forEach((dot, idx) => {
-        if (!dot) return;
-        dot.classList.toggle('active', idx <= activeMilestones && smoothP > 0.02);
-      });
 
       tileRefs.current.forEach((tile, idx) => {
         if (!tile) return;
@@ -329,38 +316,14 @@ export function PlatformConvergenceStrip() {
       aria-label="Unified ONGC system module sequence"
       className="max-w-[1320px] mx-auto px-4 sm:px-8 py-16 lg:py-20 border-b border-[var(--ongc-border)] overflow-x-clip space-y-8"
     >
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div className="space-y-2.5 max-w-2xl">
-          <Eyebrow label="SYSTEM ARCHITECTURE · STEP-BY-STEP CONVERGENCE" />
-          <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-            Every Console Page Aligned In Order
-          </h2>
-          <p className="text-sm text-[var(--ongc-muted)] leading-relaxed">
-            As you scroll down, each operational module enters sequentially next to the previous stage into one continuous production pipeline.
-          </p>
-        </div>
-
-        {/* Scroll-Scrub Route Rail Indicator (inspired by scrub-engine.js) */}
-        <div className="flex flex-col items-start md:items-end gap-2 shrink-0">
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {modules.map((m, idx) => (
-              <span
-                key={m.step}
-                ref={(el) => {
-                  dotRefs.current[idx] = el;
-                }}
-                className="ongc-rail-dot"
-              />
-            ))}
-          </div>
-          <div className="w-40 h-1 rounded-full bg-[var(--ongc-border)] overflow-hidden" aria-hidden="true">
-            <div
-              ref={railFillRef}
-              className="h-full transition-none"
-              style={{ width: '0%', backgroundColor: 'var(--ongc-coral)' }}
-            />
-          </div>
-        </div>
+      <div className="space-y-2.5 max-w-2xl">
+        <Eyebrow label="SYSTEM ARCHITECTURE · STEP-BY-STEP CONVERGENCE" />
+        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+          Every Console Page Aligned In Order
+        </h2>
+        <p className="text-sm text-[var(--ongc-muted)] leading-relaxed">
+          As you scroll down, each operational module enters sequentially next to the previous stage into one continuous production pipeline.
+        </p>
       </div>
 
       {/* Sequential 8-Page Strip converging smoothly into systematic order */}
