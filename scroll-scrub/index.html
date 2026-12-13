@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Scroll World Experience</title>
+  <style>
+    body, html {
+      margin: 0;
+      padding: 0;
+      background: #0d0f12;
+      overflow-x: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div id="world"></div>
+
+  <script src="scrub-engine.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      mountScrollWorld(document.getElementById('world'), {
+        brand: { name: 'ScrollWorld Studio' },
+        diveScroll: 1.5,
+        connScroll: 1.0,
+        sections: [
+          {
+            id: 'intro',
+            label: 'The Origin',
+            still: 'assets/origin.webp',
+            clip: 'assets/vid/origin.mp4',
+            accent: '#00e599',
+            eyebrow: 'Step Into The World',
+            title: 'Where ideas take form.',
+            body: 'A single continuous flight through concept, craft, and execution.',
+            tags: ['Isometric', 'Interactive', 'Cinematic']
+          },
+          {
+            id: 'craft',
+            label: 'The Studio',
+            still: 'assets/studio.webp',
+            clip: 'assets/vid/studio.mp4',
+            accent: '#60a5fa',
+            eyebrow: 'Meticulous Detail',
+            title: 'Crafted without cuts.',
+            body: 'Every scene seamlessly transitions into the next with frame-identical camera locks.',
+            tags: ['Seamless', 'Dynamic', 'Fluid']
+          },
+          {
+            id: 'launch',
+            label: 'The Deliverable',
+            still: 'assets/deliverable.webp',
+            clip: 'assets/vid/deliverable.mp4',
+            accent: '#f59e0b',
+            eyebrow: 'Experience It Live',
+            title: 'Ready for your audience.',
+            body: 'Deployable on any static host, CDN, or modern frontend framework.',
+            tags: ['High-Performance', 'Mobile-Hardened'],
+            cta: { label: 'Start Your Flight', href: '#contact' }
+          }
+        ]
+      });
+    });
+  </script>
+</body>
+</html>
+

@@ -1,0 +1,24 @@
+# Dependencies & build output
+node_modules/
+dist/
+dist-ssr/
+*.local
+tsconfig.tsbuildinfo
+
+# Environment & credentials
+.env
+.env.*
+!.env.example
+
+# Logs & Playwright / tool scratch artifacts
+logs/
+*.log
+npm-debug.log*
+.playwright-mcp/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
