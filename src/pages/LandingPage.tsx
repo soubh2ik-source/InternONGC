@@ -170,21 +170,6 @@ export function LandingPage() {
                 </Link>
               </div>
             </div>
-
-            <div className="pt-12 sm:pt-16">
-              <a
-                href="#monitoring-overview"
-                className="inline-flex items-center gap-3 text-xs font-medium text-[#D2C5C3] hover:text-[#FFFFFF] transition-colors w-fit"
-              >
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-center justify-center w-[18px] h-[30px] rounded-full border border-[rgba(247,243,242,0.48)]"
-                >
-                  <span className="w-[2px] h-[6px] rounded-full bg-[#F3DFD8] -translate-y-1" />
-                </span>
-                <span>Scroll Down</span>
-              </a>
-            </div>
           </div>
         </section>
 
