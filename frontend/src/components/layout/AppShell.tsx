@@ -459,15 +459,19 @@ export function FooterBar() {
 
 export function ConsoleLayout({
   title,
+  titleNode,
   eyebrow,
   subtitle,
   actions,
+  headerBackdrop,
   children,
 }: {
   title: string;
+  titleNode?: React.ReactNode;
   eyebrow: string;
   subtitle: string;
   actions?: React.ReactNode;
+  headerBackdrop?: React.ReactNode;
   children: React.ReactNode;
 }) {
   const {
@@ -586,13 +590,14 @@ export function ConsoleLayout({
       {/* Main Content */}
       <main id="main-content" tabIndex={-1} className="relative z-10 flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-8 py-8 space-y-6 outline-none overflow-x-clip">
         <RevealBlock dir="up" delayMs={0}>
-          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[var(--ongc-border)]">
-            <div className="space-y-1.5">
+          <div className="relative flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[var(--ongc-border)]">
+            {headerBackdrop}
+            <div className="relative z-10 space-y-1.5">
               <span className="block text-xs font-mono uppercase tracking-[0.18em] text-[var(--ongc-coral)]">{eyebrow}</span>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{title}</h1>
+              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{titleNode ?? title}</h1>
               <p className="text-sm text-[var(--ongc-muted)] max-w-2xl">{subtitle}</p>
             </div>
-            {actions && <div className="flex flex-wrap items-center gap-2.5">{actions}</div>}
+            {actions && <div className="relative z-10 flex flex-wrap items-center gap-2.5">{actions}</div>}
           </div>
         </RevealBlock>
 
