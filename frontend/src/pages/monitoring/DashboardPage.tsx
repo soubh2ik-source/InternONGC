@@ -73,6 +73,16 @@ export function DashboardPage() {
 
   const activePoint = hoveredIdx !== null ? telemetrySeries[hoveredIdx] : telemetrySeries[telemetrySeries.length - 1];
 
+  // Label only the highest anomaly peak in view so adjacent spikes never overlap
+  let peakAnomalyIdx = -1;
+  let peakAnomalyP = -Infinity;
+  telemetrySeries.forEach((pt, idx) => {
+    if (pt.isAnomaly && pt.pressureBar >= peakAnomalyP) {
+      peakAnomalyP = pt.pressureBar;
+      peakAnomalyIdx = idx;
+    }
+  });
+
   return (
     <ConsoleLayout
       eyebrow="LIVE OPERATIONS COCKPIT"
@@ -178,7 +188,7 @@ export function DashboardPage() {
             <div>
               <h2 className="text-lg font-semibold tracking-tight">Pressure &amp; Temperature Telemetry Trend</h2>
               <p className="text-xs text-[var(--ongc-muted)] mt-0.5">
-                Solid blue: Manifold Pressure · Dashed coral: Flowline Temp · Shaded band: H/HH Pressure Alert Zone
+                Solid blue: Manifold Pressure · Dashed: Flowline Temp · Shaded band: H/HH Pressure Alert Zone
               </p>
             </div>
             {activePoint && (
@@ -200,9 +210,9 @@ export function DashboardPage() {
                 y={hhBandTop}
                 width={plotW}
                 height={Math.max(4, hhBandBottom - hhBandTop)}
-                fill="rgba(212, 93, 86, 0.14)"
+                fill="var(--ongc-coral-soft)"
               />
-              <text x={padL + 8} y={hhBandTop + 14} fontSize="12" fill="var(--ongc-coral)" fontFamily="monospace">
+              <text x={padL + 8} y={hhBandBottom - 6} fontSize="12" fill="var(--ongc-coral)" fontFamily="monospace">
                 H / HH PRESSURE ZONE (155–168 bar)
               </text>
 
@@ -233,9 +243,18 @@ export function DashboardPage() {
                           points={`${cx},${cyP - 8} ${cx + 8},${cyP} ${cx},${cyP + 8} ${cx - 8},${cyP}`}
                           fill="var(--ongc-status-crit)"
                         />
-                        <text x={cx - 48} y={cyP - 12} fontSize="12" fill="var(--ongc-status-crit)" fontFamily="monospace">
-                          HH SPIKE ({pt.pressureBar})
-                        </text>
+                        {i === peakAnomalyIdx && (
+                          <text
+                            x={i <= 1 ? Math.max(padL + 4, cx) : i >= telemetrySeries.length - 2 ? Math.min(chartW - padR - 4, cx) : cx}
+                            y={Math.max(14, cyP - 12)}
+                            textAnchor={i <= 1 ? 'start' : i >= telemetrySeries.length - 2 ? 'end' : 'middle'}
+                            fontSize="12"
+                            fill="var(--ongc-status-crit)"
+                            fontFamily="monospace"
+                          >
+                            HH SPIKE ({pt.pressureBar})
+                          </text>
+                        )}
                       </>
                     )}
                     <circle
@@ -341,8 +360,9 @@ export function DashboardPage() {
               <button
                 key={unit.id}
                 type="button"
+                data-status={unit.status}
                 onClick={() => navigate(`/equipment?unit=${unit.id}`)}
-                className="text-left p-5 border-b border-[var(--ongc-border)] hover:bg-[var(--ongc-card-elevated)] transition-colors cursor-pointer space-y-3"
+                className="ongc-severity-card text-left p-5 border-b border-[var(--ongc-border)] hover:bg-[var(--ongc-card-elevated)] transition-colors cursor-pointer space-y-3 focus-visible:outline-none"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-mono text-[var(--ongc-muted)]">{unit.tag}</span>

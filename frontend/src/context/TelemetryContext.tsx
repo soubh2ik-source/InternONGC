@@ -129,9 +129,12 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
     setLastUpdated(nowIstString());
     setTelemetrySeries((prev) => {
       const last = prev[prev.length - 1];
-      const deltaP = (Math.random() - 0.5) * 1.4;
-      const deltaT = (Math.random() - 0.5) * 0.5;
-      const nextP = Math.max(124, Math.min(168, +(last.pressureBar + deltaP).toFixed(1)));
+      // Mean-reverting walk keeps manifold telemetry realistic (~138.8 bar nominal) after transient spikes
+      const pullP = (138.8 - last.pressureBar) * 0.14;
+      const pullT = (68.2 - last.tempC) * 0.12;
+      const deltaP = pullP + (Math.random() - 0.5) * 1.1;
+      const deltaT = pullT + (Math.random() - 0.5) * 0.45;
+      const nextP = Math.max(128, Math.min(166, +(last.pressureBar + deltaP).toFixed(1)));
       const nextT = Math.max(60, Math.min(92, +(last.tempC + deltaT).toFixed(1)));
       const nextOil = Math.max(39500, Math.min(43200, Math.round(last.oilBopd + (Math.random() - 0.48) * 70)));
       const nextGas = Math.max(13.8, Math.min(15.2, +(last.gasMmscmd + (Math.random() - 0.5) * 0.06).toFixed(2)));
