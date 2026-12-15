@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { computeClusterAnalytics, parseCsvDataset } from '../core/engine/analytics.ts';
+import {
+  classifyDeferredLossTone,
+  classifyKpiPolarity,
+  computeClusterAnalytics,
+  parseCsvDataset,
+} from '../core/engine/analytics.ts';
 import type { EquipmentUnit } from '../core/types/monitoring.ts';
 
 const sampleRows = [
@@ -106,4 +111,70 @@ test('parseCsvDataset parses flexible CSV headers and rejects invalid CSV', () =
   const bad = parseCsvDataset('foo,bar\n1,2');
   assert.ok(bad.error);
   assert.equal(bad.rows.length, 0);
+});
+
+test('KPI card polarity turns green on gains, yellow on neutral/null, and red on losses', () => {
+  // 1. Positive benchmark cluster
+  const pos = computeClusterAnalytics(sampleRows, 4100, sampleEq);
+  assert.equal(classifyKpiPolarity(pos.oilImprovementPct), 'positive');
+  assert.equal(classifyKpiPolarity(pos.targetVariancePct), 'positive');
+  assert.equal(classifyKpiPolarity(-pos.waterCutShiftPp), 'positive');
+  assert.equal(classifyKpiPolarity(pos.availabilityDiffPp), 'positive');
+  assert.equal(classifyDeferredLossTone(pos.totalDeferredBbl, pos.deferralRatePct), 'neutral');
+  assert.equal(classifyKpiPolarity(pos.whatIf.projectedGainPct), 'positive');
+
+  // 2. Null / Flat 0% state (neither profit nor loss) -> neutral (yellow)
+  const neutralRows = [
+    {
+      id: 'W-FLAT',
+      priorOilBopd: 2000,
+      oilBopd: 2000,
+      priorWaterBwpd: 500,
+      waterBwpd: 500,
+      priorGasMmscfd: 2.0,
+      gasMmscfd: 2.0,
+      whpBar: 130,
+      tempC: 65,
+      priorDownHrs: 1.0,
+      downHrs: 1.0,
+    },
+  ];
+  const neu = computeClusterAnalytics(neutralRows, 2000, sampleEq, {
+    recoverDowntimePct: 0,
+    reduceWaterCutPp: 0,
+    liftOptimizationPct: 0,
+  });
+  assert.equal(classifyKpiPolarity(neu.oilImprovementPct), 'neutral');
+  assert.equal(classifyKpiPolarity(neu.targetVariancePct), 'neutral');
+  assert.equal(classifyKpiPolarity(-neu.waterCutShiftPp), 'neutral');
+  assert.equal(classifyKpiPolarity(neu.availabilityDiffPp), 'neutral');
+  assert.equal(classifyKpiPolarity(neu.whatIf.projectedGainPct), 'neutral');
+
+  // 3. Zero downtime -> deferred loss becomes positive (green)
+  const zeroDownRows = [{ ...neutralRows[0], priorDownHrs: 0, downHrs: 0 }];
+  const zeroDown = computeClusterAnalytics(zeroDownRows, 2000, sampleEq);
+  assert.equal(classifyDeferredLossTone(zeroDown.totalDeferredBbl, zeroDown.deferralRatePct), 'positive');
+
+  // 4. Negative / loss state (output drop, missed target, rising WC, lower availability, >5% deferral) -> negative (red)
+  const lossRows = [
+    {
+      id: 'W-LOSS',
+      priorOilBopd: 2400,
+      oilBopd: 1800,
+      priorWaterBwpd: 400,
+      waterBwpd: 700,
+      priorGasMmscfd: 2.2,
+      gasMmscfd: 1.7,
+      whpBar: 110,
+      tempC: 72,
+      priorDownHrs: 0.5,
+      downHrs: 4.0,
+    },
+  ];
+  const neg = computeClusterAnalytics(lossRows, 2200, sampleEq);
+  assert.equal(classifyKpiPolarity(neg.oilImprovementPct), 'negative');
+  assert.equal(classifyKpiPolarity(neg.targetVariancePct), 'negative');
+  assert.equal(classifyKpiPolarity(-neg.waterCutShiftPp), 'negative');
+  assert.equal(classifyKpiPolarity(neg.availabilityDiffPp), 'negative');
+  assert.equal(classifyDeferredLossTone(neg.totalDeferredBbl, neg.deferralRatePct), 'negative');
 });

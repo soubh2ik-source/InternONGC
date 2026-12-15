@@ -412,3 +412,23 @@ export function formatFlow(bopd: number, unit: UnitPreferences['flow']): string 
   if (unit === 'M3D') return `${round(bopd * 0.158987, 1).toLocaleString()} m³/d`;
   return `${Math.round(bopd).toLocaleString()} BOPD`;
 }
+
+export type SemanticPolarity = 'positive' | 'neutral' | 'negative';
+
+/**
+ * Classifies KPI percentage/delta polarity (positive=green, neutral=yellow, negative=red).
+ */
+export function classifyKpiPolarity(value: number, deadband = 0.05): SemanticPolarity {
+  if (value > deadband) return 'positive';
+  if (value < -deadband) return 'negative';
+  return 'neutral';
+}
+
+/**
+ * Classifies deferred barrel loss into zero-loss (positive), moderate (neutral), or severe (negative).
+ */
+export function classifyDeferredLossTone(totalDeferredBbl: number, deferralRatePct: number): SemanticPolarity {
+  if (totalDeferredBbl <= 0.01) return 'positive';
+  if (deferralRatePct > 5) return 'negative';
+  return 'neutral';
+}
