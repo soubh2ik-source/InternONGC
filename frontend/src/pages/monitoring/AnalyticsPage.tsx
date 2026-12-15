@@ -1,20 +1,44 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ArrowRight,
+  BarChart3,
   Calculator,
+  ChevronRight,
+  Crosshair,
+  Cylinder,
   Download,
   FileSpreadsheet,
+  Gauge,
+  Network,
   RotateCcw,
+  ShieldCheck,
   Sliders,
   Sparkles,
+  Target,
+  TrendingUp,
   Upload,
 } from 'lucide-react';
 import { ConsoleLayout } from '@/components/layout/AppShell.tsx';
+import {
+  AnalyticsKpiCard,
+  AvailabilityBarGraphic,
+  DeferredDrumGraphic,
+  FluidWaveDropletIcon,
+  GaugeArcGraphic,
+  OffshoreHeaderSilhouette,
+  RecoveryBarsGraphic,
+  SparklineGraphic,
+  WaterWaveGraphic,
+} from '@/components/analytics/AnalyticsKpiCard.tsx';
 import { RevealBlock, RevealGrid } from '@/components/effects/ScrollChoreography.tsx';
 import { StatusBadge } from '@/components/ui/StatusBadge.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
-import { computeClusterAnalytics, parseCsvDataset } from '@core/engine/analytics.ts';
+import {
+  classifyDeferredLossTone,
+  classifyKpiPolarity,
+  computeClusterAnalytics,
+  parseCsvDataset,
+} from '@core/engine/analytics.ts';
 import type { AnalyticsInputRow } from '@core/types/monitoring.ts';
 
 const BENCHMARK_SAMPLE: AnalyticsInputRow[] = [
@@ -77,7 +101,7 @@ export function AnalyticsPage() {
   const [customTarget, setCustomTarget] = useState<number>(4100);
   const [csvText, setCsvText] = useState<string>(SAMPLE_CSV_TEMPLATE);
   const [csvError, setCsvError] = useState<string>('');
-  const [showFormulas, setShowFormulas] = useState<boolean>(true);
+  const [showFormulas, setShowFormulas] = useState<boolean>(false);
   const [sortKey, setSortKey] = useState<SortKey>('deferredBbl');
   const [sortDir, setSortDir] = useState<'ascending' | 'descending'>('descending');
 
@@ -165,6 +189,12 @@ export function AnalyticsPage() {
     <ConsoleLayout
       eyebrow="CORE ANALYTICS & CALCULATION ENGINE"
       title="Production Calculations, Percentages & Optimization"
+      titleNode={
+        <>
+          Production Calculations, Percentages <span style={{ color: 'var(--ongc-coral)' }}>&amp;</span> Optimization
+        </>
+      }
+      headerBackdrop={<OffshoreHeaderSilhouette />}
       subtitle="Ingests live telemetry or uploaded CSV production logs to calculate exact variances, water-cut shifts, deferred barrels, thermal headroom, and simulated improvement percentages."
       actions={
         <>
@@ -172,25 +202,26 @@ export function AnalyticsPage() {
             type="button"
             onClick={() => setShowFormulas((v) => !v)}
             aria-pressed={showFormulas}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--ongc-border-strong)] hover:bg-[var(--ongc-card)] cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium border border-[var(--ongc-border-strong)] bg-[var(--ongc-card)] hover:bg-[var(--ongc-card-elevated)] cursor-pointer transition-colors"
           >
-            <Calculator className="w-3.5 h-3.5" aria-hidden="true" />
+            <Calculator className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
             {showFormulas ? 'Hide Formulas' : 'Show Formulas'}
           </button>
           <button
             type="button"
             onClick={() => exportCalculations('csv')}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium border border-[var(--ongc-border-strong)] hover:bg-[var(--ongc-card)] cursor-pointer"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-medium border border-[var(--ongc-border-strong)] bg-[var(--ongc-card)] hover:bg-[var(--ongc-card-elevated)] cursor-pointer transition-colors"
           >
-            <Download className="w-3.5 h-3.5" aria-hidden="true" />
+            <Download className="w-3.5 h-3.5 text-[var(--ongc-muted)]" aria-hidden="true" />
             Export CSV
           </button>
           <button
             type="button"
             onClick={() => exportCalculations('json')}
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-full text-xs font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold border border-[var(--ongc-coral)] bg-[var(--ongc-coral-soft)] text-[var(--ongc-ink)] hover:brightness-110 cursor-pointer transition-all"
+            style={{ boxShadow: '0 0 18px -6px var(--ongc-coral-soft)' }}
           >
+            <Download className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
             Export JSON Report
           </button>
         </>
@@ -198,43 +229,46 @@ export function AnalyticsPage() {
     >
       {/* Dataset & Target Toolbar */}
       <RevealBlock dir="up" delayMs={0}>
-        <section className="ongc-panel p-4 sm:p-5 space-y-4">
+        <section className="ongc-kpi-toolbar p-3.5 sm:p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Analytics dataset source">
+          <div className="flex flex-wrap items-center gap-2.5" role="group" aria-label="Analytics dataset source">
             <button
               type="button"
               onClick={() => setSourceMode('sample')}
               aria-pressed={sourceMode === 'sample'}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer transition-all ${
                 sourceMode === 'sample'
-                  ? 'bg-[var(--ongc-coral)] text-white border-[var(--ongc-coral)]'
-                  : 'border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
+                  ? 'ongc-active-pill'
+                  : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
               }`}
             >
+              <TrendingUp className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Benchmark Sample (3 Wells)
             </button>
             <button
               type="button"
               onClick={() => setSourceMode('live')}
               aria-pressed={sourceMode === 'live'}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer transition-all ${
                 sourceMode === 'live'
-                  ? 'bg-[var(--ongc-coral)] text-white border-[var(--ongc-coral)]'
-                  : 'border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
+                  ? 'ongc-active-pill'
+                  : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
               }`}
             >
+              <Network className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Live Cluster ({wells.length} Wells)
             </button>
             <button
               type="button"
               onClick={() => setSourceMode('csv')}
               aria-pressed={sourceMode === 'csv'}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-medium border cursor-pointer transition-colors ${
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-full text-xs font-semibold border cursor-pointer transition-all ${
                 sourceMode === 'csv'
-                  ? 'bg-[var(--ongc-coral)] text-white border-[var(--ongc-coral)]'
-                  : 'border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
+                  ? 'ongc-active-pill'
+                  : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)]'
               }`}
             >
+              <Upload className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               Upload / Paste CSV
             </button>
           </div>
@@ -243,16 +277,24 @@ export function AnalyticsPage() {
             <label htmlFor="daily-target-input" className="font-mono text-[var(--ongc-muted)]">
               Daily Target (BOPD)
             </label>
-            <input
-              id="daily-target-input"
-              type="number"
-              min={100}
-              step={50}
-              value={effectiveTarget}
-              disabled={sourceMode === 'live'}
-              onChange={(e) => setCustomTarget(Number(e.target.value) || 4100)}
-              className="w-28 px-3 py-1.5 font-mono tabular-nums ongc-field"
-            />
+            <div className="inline-flex items-center gap-2 pl-3 pr-1.5 py-1 rounded-full border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)]">
+              <input
+                id="daily-target-input"
+                type="number"
+                min={100}
+                step={50}
+                value={effectiveTarget}
+                disabled={sourceMode === 'live'}
+                onChange={(e) => setCustomTarget(Number(e.target.value) || 4100)}
+                className="w-20 bg-transparent font-mono font-semibold tabular-nums text-[var(--ongc-ink)] focus:outline-none disabled:opacity-60"
+              />
+              <span
+                className="w-6 h-6 rounded-full inline-flex items-center justify-center bg-[var(--ongc-coral-soft)] text-[var(--ongc-coral)]"
+                aria-hidden="true"
+              >
+                <Target className="w-3.5 h-3.5" />
+              </span>
+            </div>
           </div>
         </div>
 
@@ -310,158 +352,125 @@ export function AnalyticsPage() {
         </section>
       </RevealBlock>
 
-      {/* Calculated Summary Matrix (Clean unified grid without floating card clutter) */}
+      {/* Calculated Summary Cards (Semantic Green=Positive, Yellow=Neutral, Red=Negative in Dark & Daylight) */}
       <RevealGrid
         as="section"
         ariaLabel="Calculated analytics summary"
-        className="ongc-strip grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--ongc-border)]"
+        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4"
       >
-        <div className="p-5 sm:p-6 border-b border-[var(--ongc-border)] space-y-1.5">
-          <div className="text-xs text-[var(--ongc-muted)]">Oil Output &amp; Period Gain</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums">{result.currentOilBopd.toLocaleString()} BOPD</span>
-            <span
-              className="text-sm font-mono font-semibold"
-              style={{ color: result.oilImprovementPct >= 0 ? 'var(--ongc-status-ok)' : 'var(--ongc-status-crit)' }}
-            >
-              {result.oilImprovementPct >= 0 ? '+' : ''}{result.oilImprovementPct}%
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-dim)] tabular-nums">
-            Prior: {result.priorOilBopd.toLocaleString()} BOPD ({result.oilDeltaBopd >= 0 ? '+' : ''}{result.oilDeltaBopd} BOPD)
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              ({result.currentOilBopd} − {result.priorOilBopd}) / {result.priorOilBopd} × 100
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyKpiPolarity(result.oilImprovementPct)}
+          icon={<Cylinder className="w-[18px] h-[18px]" />}
+          title="Oil Output & Period Gain"
+          value={`${result.currentOilBopd.toLocaleString()} BOPD`}
+          deltaText={`${result.oilImprovementPct >= 0 ? '+' : ''}${result.oilImprovementPct}%`}
+          deltaTrend={result.oilImprovementPct > 0.05 ? 'up' : result.oilImprovementPct < -0.05 ? 'down' : 'neutral'}
+          subtitle={`Prior: ${result.priorOilBopd.toLocaleString()} BOPD (${result.oilDeltaBopd >= 0 ? '+' : ''}${result.oilDeltaBopd} BOPD)`}
+          formula={`(${result.currentOilBopd} − ${result.priorOilBopd}) / ${result.priorOilBopd} × 100`}
+          showFormula={showFormulas}
+          graphic={<SparklineGraphic priorValue={result.priorOilBopd} currentValue={result.currentOilBopd} />}
+        />
 
-        <div className="p-5 sm:p-6 border-b border-[var(--ongc-border)] space-y-1.5">
-          <div className="text-xs text-[var(--ongc-muted)]">Target Attainment &amp; Variance</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums">{result.targetAttainmentPct}%</span>
-            <span
-              className="text-sm font-mono font-semibold"
-              style={{ color: result.targetVariancePct >= 0 ? 'var(--ongc-status-ok)' : 'var(--ongc-status-warn)' }}
-            >
-              {result.targetVariancePct >= 0 ? '+' : ''}{result.targetVariancePct}% vs plan
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-dim)] tabular-nums">
-            Plan: {result.targetOilBopd.toLocaleString()} BOPD · Gas {result.currentGasMmscfd} MMSCFD
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              ({result.currentOilBopd} / {result.targetOilBopd}) × 100 = {result.targetAttainmentPct}%
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyKpiPolarity(result.targetVariancePct)}
+          icon={<Crosshair className="w-[18px] h-[18px]" />}
+          title="Target Attainment & Variance"
+          value={`${result.targetAttainmentPct}%`}
+          deltaText={`${result.targetVariancePct >= 0 ? '+' : ''}${result.targetVariancePct}%`}
+          deltaSubtext="vs plan"
+          deltaTrend={result.targetVariancePct > 0.05 ? 'up' : result.targetVariancePct < -0.05 ? 'down' : 'neutral'}
+          subtitle={`Plan: ${result.targetOilBopd.toLocaleString()} BOPD · Gas ${result.currentGasMmscfd} MMSCFD`}
+          formula={`(${result.currentOilBopd} / ${result.targetOilBopd}) × 100 = ${result.targetAttainmentPct}%`}
+          showFormula={showFormulas}
+          graphic={<GaugeArcGraphic pct={result.targetAttainmentPct} />}
+        />
 
-        <div className="p-5 sm:p-6 border-b border-[var(--ongc-border)] space-y-1.5">
-          <div className="text-xs text-[var(--ongc-muted)]">Fluid Mix &amp; Water Cut</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums">{result.currentWaterCutPct}% WC</span>
-            <span
-              className="text-sm font-mono font-semibold"
-              style={{ color: result.waterCutShiftPp <= 0 ? 'var(--ongc-status-ok)' : 'var(--ongc-status-warn)' }}
-            >
-              {result.waterCutShiftPp > 0 ? '+' : ''}{result.waterCutShiftPp} pp ({result.waterCutRelativeReductionPct}% rel.)
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-dim)] tabular-nums">
-            Gross: {result.currentGrossBlpd.toLocaleString()} BLPD · GOR: {result.currentGorScfBbl.toLocaleString()} scf/bbl
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              Water / (Oil + Water) × 100 · Prior WC: {result.priorWaterCutPct}%
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyKpiPolarity(-result.waterCutShiftPp)}
+          iconShape="circle"
+          flushGraphic
+          icon={<FluidWaveDropletIcon />}
+          title="Fluid Mix & Water Cut"
+          value={`${result.currentWaterCutPct}% WC`}
+          deltaText={`${result.waterCutShiftPp > 0 ? '+' : ''}${result.waterCutShiftPp} pp`}
+          deltaSubtext={`(${result.waterCutRelativeReductionPct}% rel.)`}
+          deltaTrend={result.waterCutShiftPp < -0.05 ? 'down' : result.waterCutShiftPp > 0.05 ? 'up' : 'neutral'}
+          subtitle={`Gross: ${result.currentGrossBlpd.toLocaleString()} BLPD · GOR: ${result.currentGorScfBbl.toLocaleString()} scf/bbl`}
+          formula={`Water / (Oil + Water) × 100 · Prior WC: ${result.priorWaterCutPct}%`}
+          showFormula={showFormulas}
+          graphic={<WaterWaveGraphic waterCutPct={result.currentWaterCutPct} />}
+        />
 
-        <div className="p-5 sm:p-6 space-y-1.5">
-          <div className="text-xs text-[var(--ongc-muted)]">Fleet Availability</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums">{result.currentAvailabilityPct}%</span>
-            <span
-              className="text-sm font-mono font-semibold"
-              style={{ color: result.availabilityDiffPp >= 0 ? 'var(--ongc-status-ok)' : 'var(--ongc-status-warn)' }}
-            >
-              {result.availabilityDiffPp >= 0 ? '+' : ''}{result.availabilityDiffPp} pp
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-dim)] tabular-nums">
-            Downtime: {result.currentDownHrs}h (prior {result.priorDownHrs}h across {result.assetCount} wells)
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              ({result.assetCount * 24} − {result.currentDownHrs}) / {result.assetCount * 24} × 100
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyKpiPolarity(result.availabilityDiffPp)}
+          icon={<Gauge className="w-[18px] h-[18px]" />}
+          title="Fleet Availability"
+          value={`${result.currentAvailabilityPct}%`}
+          deltaText={`${result.availabilityDiffPp >= 0 ? '+' : ''}${result.availabilityDiffPp} pp`}
+          deltaTrend={result.availabilityDiffPp > 0.05 ? 'up' : result.availabilityDiffPp < -0.05 ? 'down' : 'neutral'}
+          subtitle={`Downtime: ${result.currentDownHrs}h (prior ${result.priorDownHrs}h across ${result.assetCount} wells)`}
+          formula={`(${result.assetCount * 24} − ${result.currentDownHrs}) / ${result.assetCount * 24} × 100`}
+          showFormula={showFormulas}
+          graphic={<AvailabilityBarGraphic pct={result.currentAvailabilityPct} />}
+        />
 
-        <div className="p-5 sm:p-6 space-y-1.5">
-          <div className="text-xs text-[var(--ongc-muted)]">Deferred Production Loss</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums" style={{ color: 'var(--ongc-status-warn)' }}>
-              {result.totalDeferredBbl} bbl
-            </span>
-            <span className="text-sm font-mono font-semibold text-[var(--ongc-muted)]">
-              {result.deferralRatePct}% loss
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-dim)] tabular-nums">
-            Theoretical Potential: {result.theoreticalPotentialBbl.toLocaleString()} BOPD
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              Σ (Oil / (24 − DownHrs) × DownHrs)
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyDeferredLossTone(result.totalDeferredBbl, result.deferralRatePct)}
+          icon={<Cylinder className="w-[18px] h-[18px]" />}
+          title="Deferred Production Loss"
+          value={`${result.totalDeferredBbl} bbl`}
+          valueColor="var(--kpi-hex)"
+          deltaText={`${result.deferralRatePct}% loss`}
+          subtitle={`Theoretical Potential: ${result.theoreticalPotentialBbl.toLocaleString()} BOPD`}
+          formula="Σ (Oil / (24 − DownHrs) × DownHrs)"
+          showFormula={showFormulas}
+          graphic={<DeferredDrumGraphic />}
+        />
 
-        <div className="p-5 sm:p-6 bg-[var(--ongc-coral-soft)]/35 space-y-1.5">
-          <div className="text-xs font-medium text-[var(--ongc-coral)]">Simulated Recovery Potential</div>
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-2xl font-bold font-display tabular-nums">{result.whatIf.projectedOilBopd.toLocaleString()} BOPD</span>
-            <span className="text-sm font-mono font-semibold" style={{ color: 'var(--ongc-status-ok)' }}>
-              +{result.whatIf.projectedGainPct}%
-            </span>
-          </div>
-          <div className="text-xs text-[var(--ongc-muted)] tabular-nums">
-            +{result.whatIf.totalProjectedGainBbl} BOPD uplift · Var: +{result.whatIf.projectedTargetVariancePct}%
-          </div>
-          {showFormulas && (
-            <div className="pt-2 border-t border-[var(--ongc-border)] text-xs font-mono text-[var(--ongc-dim)]">
-              Downtime +{result.whatIf.recoveredDowntimeBbl} + WC +{result.whatIf.waterCutGainBbl} + Lift +{result.whatIf.liftGainBbl}
-            </div>
-          )}
-        </div>
+        <AnalyticsKpiCard
+          tone={classifyKpiPolarity(result.whatIf.projectedGainPct)}
+          icon={<ShieldCheck className="w-[18px] h-[18px]" />}
+          title="Simulated Recovery Potential"
+          value={`${result.whatIf.projectedOilBopd.toLocaleString()} BOPD`}
+          deltaText={`${result.whatIf.projectedGainPct >= 0 ? '+' : ''}${result.whatIf.projectedGainPct}%`}
+          deltaTrend={result.whatIf.projectedGainPct > 0.05 ? 'up' : result.whatIf.projectedGainPct < -0.05 ? 'down' : 'neutral'}
+          subtitle={`+${result.whatIf.totalProjectedGainBbl} BOPD uplift · Var: ${result.whatIf.projectedTargetVariancePct >= 0 ? '+' : ''}${result.whatIf.projectedTargetVariancePct}%`}
+          formula={`Downtime +${result.whatIf.recoveredDowntimeBbl} + WC +${result.whatIf.waterCutGainBbl} + Lift +${result.whatIf.liftGainBbl}`}
+          showFormula={showFormulas}
+          graphic={
+            <RecoveryBarsGraphic
+              currentOil={result.currentOilBopd}
+              projectedOil={result.whatIf.projectedOilBopd}
+            />
+          }
+        />
       </RevealGrid>
 
       {/* What-If Optimization Sliders + Recommendations */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        <RevealBlock dir="left" delayMs={60} className="lg:col-span-5 p-6 ongc-panel space-y-5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Sliders className="w-4 h-4 text-[var(--ongc-coral)]" aria-hidden="true" />
-              <h2 className="text-lg font-semibold tracking-tight">What-If Improvement Simulator</h2>
+        <RevealBlock dir="left" delayMs={60} className="lg:col-span-5 p-6 ongc-kpi-card space-y-5">
+          <div className="relative z-10 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-[var(--ongc-coral-soft)] text-[var(--ongc-coral)] inline-flex items-center justify-center" aria-hidden="true">
+                <BarChart3 className="w-4 h-4" />
+              </span>
+              <h2 className="text-base font-semibold tracking-tight">What-If Improvement Simulator</h2>
             </div>
             <button
               type="button"
               onClick={() => setWhatIf({ recoverDowntimePct: 100, reduceWaterCutPp: 0, liftOptimizationPct: 0 })}
-              className="inline-flex items-center gap-1 text-xs font-mono text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" aria-hidden="true" />
               Reset
             </button>
           </div>
 
-          <div className="space-y-4 text-xs">
-            <div className="space-y-1.5">
+          <div className="relative z-10 space-y-4 text-xs">
+            <div className="space-y-2">
               <div className="flex justify-between font-mono">
-                <label htmlFor="sim-downtime">Recover Well Downtime</label>
-                <span className="tabular-nums text-[var(--ongc-ink)]">
+                <label htmlFor="sim-downtime" className="text-[var(--ongc-muted)]">Recover Well Downtime</label>
+                <span className="tabular-nums font-semibold text-[var(--ongc-ink)]">
                   {whatIf.recoverDowntimePct}% (+{result.whatIf.recoveredDowntimeBbl} BOPD)
                 </span>
               </div>
@@ -473,14 +482,15 @@ export function AnalyticsPage() {
                 step={10}
                 value={whatIf.recoverDowntimePct}
                 onChange={(e) => setWhatIf((p) => ({ ...p, recoverDowntimePct: Number(e.target.value) }))}
-                className="w-full accent-[var(--ongc-coral)]"
+                className="ongc-slider"
+                style={{ '--slider-pct': `${whatIf.recoverDowntimePct}%` } as React.CSSProperties}
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <div className="flex justify-between font-mono">
-                <label htmlFor="sim-watercut">Reduce Water Cut (pp)</label>
-                <span className="tabular-nums text-[var(--ongc-ink)]">
+                <label htmlFor="sim-watercut" className="text-[var(--ongc-muted)]">Reduce Water Cut (pp)</label>
+                <span className="tabular-nums font-semibold text-[var(--ongc-ink)]">
                   -{whatIf.reduceWaterCutPp} pp (+{result.whatIf.waterCutGainBbl} BOPD)
                 </span>
               </div>
@@ -492,14 +502,15 @@ export function AnalyticsPage() {
                 step={0.5}
                 value={whatIf.reduceWaterCutPp}
                 onChange={(e) => setWhatIf((p) => ({ ...p, reduceWaterCutPp: Number(e.target.value) }))}
-                className="w-full accent-[var(--ongc-coral)]"
+                className="ongc-slider"
+                style={{ '--slider-pct': `${(whatIf.reduceWaterCutPp / 8) * 100}%` } as React.CSSProperties}
               />
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <div className="flex justify-between font-mono">
-                <label htmlFor="sim-lift">ESP / Gas-Lift Optimization</label>
-                <span className="tabular-nums text-[var(--ongc-ink)]">
+                <label htmlFor="sim-lift" className="text-[var(--ongc-muted)]">ESP / Gas-Lift Optimization</label>
+                <span className="tabular-nums font-semibold text-[var(--ongc-ink)]">
                   +{whatIf.liftOptimizationPct}% (+{result.whatIf.liftGainBbl} BOPD)
                 </span>
               </div>
@@ -511,12 +522,13 @@ export function AnalyticsPage() {
                 step={1}
                 value={whatIf.liftOptimizationPct}
                 onChange={(e) => setWhatIf((p) => ({ ...p, liftOptimizationPct: Number(e.target.value) }))}
-                className="w-full accent-[var(--ongc-coral)]"
+                className="ongc-slider"
+                style={{ '--slider-pct': `${(whatIf.liftOptimizationPct / 15) * 100}%` } as React.CSSProperties}
               />
             </div>
           </div>
 
-          <div className="pt-4 border-t border-[var(--ongc-border)] grid grid-cols-3 gap-3 text-xs font-mono">
+          <div className="relative z-10 pt-4 border-t border-[var(--ongc-border)] grid grid-cols-3 gap-3 text-xs font-mono">
             <div>
               <div className="text-[var(--ongc-dim)]">PROJ. OIL</div>
               <div className="font-semibold tabular-nums mt-0.5">{result.whatIf.projectedOilBopd}</div>
@@ -532,43 +544,48 @@ export function AnalyticsPage() {
           </div>
         </RevealBlock>
 
-        {/* Actionable Recommendations (Hairline rows instead of boxed sub-cards) */}
-        <RevealBlock dir="right" delayMs={120} className="lg:col-span-7 ongc-panel p-6 flex flex-col">
-          <div className="flex items-center gap-2 pb-4 border-b border-[var(--ongc-border)]">
-            <Sparkles className="w-4 h-4 text-[var(--ongc-coral)]" aria-hidden="true" />
-            <h2 className="text-lg font-semibold tracking-tight">Calculated Improvement Actions</h2>
+        {/* Actionable Recommendations */}
+        <RevealBlock dir="right" delayMs={120} className="lg:col-span-7 ongc-kpi-card p-6 flex flex-col">
+          <div className="relative z-10 flex items-center justify-between gap-2 pb-4 border-b border-[var(--ongc-border)]">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-lg bg-[var(--ongc-coral-soft)] text-[var(--ongc-coral)] inline-flex items-center justify-center" aria-hidden="true">
+                <Sparkles className="w-4 h-4" />
+              </span>
+              <h2 className="text-base font-semibold tracking-tight">Calculated Improvement Actions</h2>
+            </div>
+            <Sliders className="w-3.5 h-3.5 text-[var(--ongc-dim)]" aria-hidden="true" />
           </div>
 
-          <div className="divide-y divide-[var(--ongc-border)] flex-1">
+          <div className="relative z-10 divide-y divide-[var(--ongc-border)] flex-1">
             {result.recommendations.map((rec) => (
               <div
                 key={rec.id}
-                className="py-4 first:pt-3 last:pb-1 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                className="py-4 first:pt-3.5 last:pb-1 flex items-center justify-between gap-4"
               >
-                <div className="space-y-1">
+                <div className="space-y-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
                     <span
-                      className="font-semibold"
+                      className="font-semibold tracking-wider"
                       style={{
                         color: rec.priority === 'HIGH' ? 'var(--ongc-status-crit)' : rec.priority === 'MEDIUM' ? 'var(--ongc-status-warn)' : 'var(--ongc-status-ok)',
                       }}
                     >
                       {rec.priority}
                     </span>
+                    <span className="text-[var(--ongc-dim)]">—</span>
+                    <span className="font-semibold text-[var(--ongc-ink)]">{rec.asset}</span>
                     <span className="text-[var(--ongc-dim)]">·</span>
-                    <span className="text-[var(--ongc-muted)]">{rec.asset}</span>
+                    <span className="text-[var(--ongc-coral)]">{rec.projectedImpact}</span>
                   </div>
                   <div className="text-sm font-semibold">{rec.title}</div>
                   <p className="text-xs text-[var(--ongc-muted)]">{rec.rationale}</p>
-                  <div className="text-xs font-mono" style={{ color: 'var(--ongc-status-ok)' }}>
-                    {rec.projectedImpact}
-                  </div>
                 </div>
                 <Link
                   to={rec.targetRoute}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ongc-coral)] hover:underline whitespace-nowrap self-start sm:self-center"
+                  aria-label={`Inspect ${rec.asset}: ${rec.title}`}
+                  className="w-8 h-8 rounded-full border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] inline-flex items-center justify-center shrink-0 transition-colors"
                 >
-                  Inspect <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
               </div>
             ))}
