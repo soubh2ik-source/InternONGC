@@ -29,20 +29,20 @@
 
 [data-theme="light"] {
   --ongc-bg: #f7f4f3;
-  --ongc-bg-soft: #efeae8;
+  --ongc-bg-soft: #eef3fa;
   --ongc-card: #ffffff;
-  --ongc-card-elevated: #fbf9f8;
-  --ongc-border: rgba(130, 72, 68, 0.16);
-  --ongc-border-strong: rgba(130, 72, 68, 0.30);
+  --ongc-card-elevated: #f4f8ff;
+  --ongc-border: rgba(37, 99, 235, 0.24);
+  --ongc-border-strong: rgba(29, 78, 216, 0.44);
   --ongc-ink: #171011;
-  --ongc-muted: #524241;
-  --ongc-dim: #6b5957;
-  --ongc-coral: #b93c36;
-  --ongc-coral-soft: rgba(185, 60, 54, 0.10);
+  --ongc-muted: #4b5563;
+  --ongc-dim: #64748b;
+  --ongc-coral: #2563eb;
+  --ongc-coral-soft: rgba(37, 99, 235, 0.11);
   --ongc-cream: #171011;
-  --ongc-cream-hover: #2d1f21;
+  --ongc-cream-hover: #1e3a8a;
   --ongc-cream-ink: #f7f3f2;
-  --ongc-wave: rgba(185, 60, 54, 0.10);
+  --ongc-wave: rgba(37, 99, 235, 0.11);
   --ongc-status-ok: #047857;
   --ongc-status-warn: #b45309;
   --ongc-status-crit: #b91c1c;
@@ -83,13 +83,13 @@
   --ongc-bg-soft: rgba(246, 249, 252, 0.94);
   --ongc-card: rgba(255, 255, 255, 0.88);
   --ongc-card-elevated: rgba(255, 255, 255, 0.96);
-  --ongc-border: rgba(15, 34, 52, 0.16);
-  --ongc-border-strong: rgba(15, 34, 52, 0.30);
+  --ongc-border: rgba(37, 99, 235, 0.22);
+  --ongc-border-strong: rgba(29, 78, 216, 0.38);
   --ongc-ink: #0a141f;
   --ongc-muted: #223446;
   --ongc-dim: #3d5266;
-  --ongc-coral: #be3b2c;
-  --ongc-coral-soft: rgba(190, 59, 44, 0.12);
+  --ongc-coral: #2563eb;
+  --ongc-coral-soft: rgba(37, 99, 235, 0.12);
   --ongc-cream: #0e1e2e;
   --ongc-cream-hover: #1b3147;
   --ongc-cream-ink: #f8fafc;
@@ -171,6 +171,12 @@ body {
     radial-gradient(ellipse 70% 45% at 12% 52%, rgba(212, 93, 86, 0.06), transparent 65%);
 }
 
+[data-theme="light"] .ongc-wave-bg {
+  background-image:
+    radial-gradient(ellipse 90% 55% at 78% 12%, rgba(37, 99, 235, 0.08), transparent 60%),
+    radial-gradient(ellipse 70% 45% at 12% 52%, rgba(37, 99, 235, 0.05), transparent 65%);
+}
+
 /* Curved sweeping cutout matching reference Innovation section */
 .ongc-curved-cutout {
   border-top-right-radius: 999px;
@@ -189,6 +195,108 @@ body {
   border: 1px solid var(--ongc-border);
   background-color: var(--ongc-card);
   overflow: hidden;
+  transition: border-color 400ms ease, background-color 400ms ease;
+}
+
+/* Daytime blue boundary & step-number palette for the 8-module convergence strip */
+[data-theme="light"] .ongc-strip {
+  --ongc-coral: #2563eb;
+  --ongc-border: rgba(37, 99, 235, 0.45);
+  --ongc-border-strong: rgba(37, 99, 235, 0.72);
+  --ongc-card-elevated: #f4f8ff;
+}
+
+/* Pure Swiss hairline separator for architectural StatusBadge lockup */
+.ongc-status-sep {
+  width: 1px;
+  height: 10px;
+  flex-shrink: 0;
+  background-color: rgba(247, 243, 242, 0.16);
+}
+
+[data-theme="light"] .ongc-status-sep {
+  background-color: rgba(15, 23, 42, 0.16);
+}
+
+/* Status-Aware Telemetry Halo (Severity Glow) for categorized Equipment cards */
+.ongc-severity-card {
+  position: relative;
+  --ongc-sev-rgb: 52, 211, 153;
+}
+
+.ongc-severity-card[data-status="WARNING"] {
+  --ongc-sev-rgb: 251, 191, 36;
+}
+
+.ongc-severity-card[data-status="CRITICAL"] {
+  --ongc-sev-rgb: 248, 113, 113;
+}
+
+.ongc-severity-card[data-status="STANDBY"] {
+  --ongc-sev-rgb: 157, 142, 140;
+}
+
+[data-theme="light"] .ongc-severity-card {
+  --ongc-sev-rgb: 4, 120, 87;
+}
+
+[data-theme="light"] .ongc-severity-card[data-status="WARNING"] {
+  --ongc-sev-rgb: 180, 83, 9;
+}
+
+[data-theme="light"] .ongc-severity-card[data-status="CRITICAL"] {
+  --ongc-sev-rgb: 185, 28, 28;
+}
+
+[data-theme="light"] .ongc-severity-card[data-status="STANDBY"] {
+  --ongc-sev-rgb: 37, 99, 235;
+}
+
+.ongc-severity-card > * {
+  position: relative;
+  z-index: 1;
+}
+
+.ongc-severity-card::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background-color: rgba(var(--ongc-sev-rgb), 0.95);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ongc-severity-card::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 85% 65% at 50% 0%, rgba(var(--ongc-sev-rgb), 0.14), transparent 72%);
+  box-shadow: inset 0 0 0 1px rgba(var(--ongc-sev-rgb), 0.45);
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.ongc-severity-card:hover::before,
+.ongc-severity-card:focus-visible::before {
+  transform: scaleX(1);
+}
+
+.ongc-severity-card:hover::after,
+.ongc-severity-card:focus-visible::after {
+  opacity: 1;
+}
+
+[data-theme="light"] .ongc-severity-card:hover,
+[data-theme="light"] .ongc-severity-card:focus-visible {
+  background-color: rgba(var(--ongc-sev-rgb), 0.035);
 }
 
 .ongc-field {
@@ -485,5 +593,9 @@ body {
   .ongc-hero-veil {
     opacity: 0 !important;
     animation: none !important;
+  }
+  .ongc-severity-card::before,
+  .ongc-severity-card::after {
+    transition: none !important;
   }
 }

@@ -327,7 +327,7 @@ export function PlatformConvergenceStrip() {
       </div>
 
       {/* Sequential 8-Page Strip converging smoothly into systematic order */}
-      <div className="ongc-strip grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-[var(--ongc-border)]">
+      <div className="ongc-strip grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4">
         {modules.map((mod, idx) => {
           const Icon = mod.icon;
           return (
@@ -337,7 +337,7 @@ export function PlatformConvergenceStrip() {
               ref={(el) => {
                 tileRefs.current[idx] = el;
               }}
-              className="group p-5 sm:p-6 border-b border-[var(--ongc-border)] hover:bg-[var(--ongc-card-elevated)] transition-colors flex flex-col justify-between gap-4 will-change-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ongc-coral)]"
+              className="group p-5 sm:p-6 border-b border-[var(--ongc-border)] last:border-b-0 sm:odd:border-r sm:odd:border-[var(--ongc-border)] sm:[&:nth-child(n+7)]:border-b-0 lg:border-r lg:border-[var(--ongc-border)] lg:[&:nth-child(4n)]:border-r-0 lg:[&:nth-child(n+5)]:border-b-0 hover:bg-[var(--ongc-card-elevated)] transition-colors flex flex-col justify-between gap-4 will-change-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--ongc-coral)]"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-mono text-[var(--ongc-coral)] font-semibold">
