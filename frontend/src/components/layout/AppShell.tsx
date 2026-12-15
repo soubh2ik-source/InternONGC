@@ -588,10 +588,7 @@ export function ConsoleLayout({
         <RevealBlock dir="up" delayMs={0}>
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-5 border-b border-[var(--ongc-border)]">
             <div className="space-y-1.5">
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-mono uppercase tracking-[0.18em] text-[var(--ongc-coral)]">{eyebrow}</span>
-                <span className="h-px w-12 bg-[var(--ongc-border-strong)]" />
-              </div>
+              <span className="block text-xs font-mono uppercase tracking-[0.18em] text-[var(--ongc-coral)]">{eyebrow}</span>
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">{title}</h1>
               <p className="text-sm text-[var(--ongc-muted)] max-w-2xl">{subtitle}</p>
             </div>

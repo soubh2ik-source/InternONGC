@@ -168,10 +168,8 @@ export function Eyebrow({
   kinetic?: boolean;
   replayTick?: number;
 }) {
-  const animSuffix = replayTick % 2 === 0 ? 'A' : 'B';
-
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center">
       <span
         className="text-xs font-mono uppercase tracking-[0.18em] whitespace-nowrap"
         style={{ color: inverse ? '#CFC3C1' : 'var(--ongc-muted)' }}
@@ -189,19 +187,6 @@ export function Eyebrow({
           label
         )}
       </span>
-      <span
-        className={kinetic ? 'h-px w-12 sm:w-16 ongc-hero-rule' : 'h-px w-12 sm:w-16'}
-        style={{
-          backgroundColor: inverse ? 'rgba(247, 243, 242, 0.30)' : 'var(--ongc-border-strong)',
-          ...(kinetic
-            ? {
-                animationName: `ongcHeroRule${animSuffix}`,
-                animationDuration: '540ms',
-                animationDelay: '210ms',
-              }
-            : undefined),
-        }}
-      />
     </div>
   );
 }

@@ -196,22 +196,6 @@ export function LandingPage() {
             </div>
           </div>
 
-          {/* Subtle Bottom-Left Horizon Contour */}
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 1440 670"
-            preserveAspectRatio="xMidYMid slice"
-            fill="none"
-            className="pointer-events-none absolute inset-0 w-full h-full"
-          >
-            <path
-              d="M -20 555 C 260 560, 520 625, 880 675 L -20 675 Z"
-              fill={isObsidian ? '#110B0C' : '#F7F4F3'}
-              opacity="0.92"
-              style={{ transition: 'fill 900ms cubic-bezier(0.22, 1, 0.36, 1)' }}
-            />
-          </svg>
-
           <div
             ref={heroCopyRef}
             className="relative z-10 max-w-[1320px] w-full mx-auto px-4 sm:px-8 pt-14 sm:pt-16 pb-10 flex-1 flex flex-col justify-between will-change-transform"
@@ -249,11 +233,11 @@ export function LandingPage() {
                 <br />
                 <span className="sm:whitespace-nowrap">
                   <GradientText
-                    colors={isObsidian ? ['#ef4444', '#ffffff', '#ef4444'] : ['#b93c36', '#171011', '#b93c36']}
-                    animationSpeed={8}
+                    colors={isObsidian ? ['#ef4444', '#ffffff', '#ef4444'] : ['#0ab2e4', '#000000', '#18a9de']}
+                    animationSpeed={isObsidian ? 8 : 9.5}
                     variant="flow"
-                    glow={isObsidian ? 0.4 : 0.14}
-                    style={{ color: isObsidian ? '#D45D56' : '#B93C36' }}
+                    glow={isObsidian ? 0.4 : 0}
+                    style={{ color: isObsidian ? '#D45D56' : '#0AB2E4' }}
                   >
                     <HeroKineticText
                       text="Production"
