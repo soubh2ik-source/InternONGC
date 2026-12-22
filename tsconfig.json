@@ -18,9 +18,10 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["frontend/src/*"],
-      "@core/*": ["core/*"]
+      "@core/*": ["core/*"],
+      "@db/*": ["database/*"]
     }
   },
-  "include": ["frontend/src", "core"],
+  "include": ["frontend/src", "core", "database"],
   "exclude": ["tests"]
 }
