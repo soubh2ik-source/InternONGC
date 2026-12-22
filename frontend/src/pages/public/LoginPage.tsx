@@ -1,11 +1,33 @@
-import React, { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Eye, EyeOff, KeyRound, LogOut, ShieldCheck } from 'lucide-react';
-import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
-import { Eyebrow } from '@/components/brand/OngcBrandMark.tsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  History,
+  KeyRound,
+  LogIn,
+  LogOut,
+  ShieldCheck,
+  Trash2,
+  User,
+  UserPlus,
+} from 'lucide-react';
+import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
+import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
+import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
+import {
+  requestAssetAccessDb,
+  validateOperatorIdentityUniqueness,
+} from '@db/supabaseDatabase.ts';
 import type { ShiftName, UserRole } from '@core/types/monitoring.ts';
+
+type PortalView = 'WELCOME' | 'SIGN_IN' | 'SIGN_UP' | 'VERIFIED';
 
 const ROLES: UserRole[] = ['Operator', 'Production Engineer', 'Plant Manager', 'Admin'];
 const SHIFTS: ShiftName[] = [
@@ -14,394 +36,1497 @@ const SHIFTS: ShiftName[] = [
   'Shift C (22:00–06:00)',
 ];
 
+const PROFILE_STORE_KEY = 'ongc-operator-profiles:v2';
+const LEGACY_PHOTO_KEY_PREFIX = 'ongc-operator-photo:';
+
+interface StoredOperatorProfile {
+  employeeId: string;
+  email?: string;
+  name: string;
+  role: UserRole;
+  shift: ShiftName;
+  assetScope: string;
+  photoUrl: string | null;
+  credHash?: string;
+  updatedAt: string;
+}
+
+const PRESET_PROFILES: Array<{
+  role: UserRole;
+  employeeId: string;
+  name: string;
+  email: string;
+}> = [
+    {
+      role: 'Operator',
+      employeeId: 'ONGC-208114',
+      name: 'R. Verma',
+      email: 'r.verma@ongc.co.in',
+    },
+    {
+      role: 'Production Engineer',
+      employeeId: 'ONGC-104892',
+      name: 'S. Dutta',
+      email: 's.dutta@ongc.co.in',
+    },
+    {
+      role: 'Admin',
+      employeeId: 'ONGC-900012',
+      name: 'S. Nair',
+      email: 's.nair@ongc.co.in',
+    },
+  ];
+
+async function hashOperatorSecret(rawPassword: string): Promise<string> {
+  const clean = rawPassword;
+  try {
+    if (typeof crypto !== 'undefined' && crypto.subtle && typeof TextEncoder !== 'undefined') {
+      const bytes = new TextEncoder().encode(`ongc-auth-profile:${clean}`);
+      const digest = await crypto.subtle.digest('SHA-256', bytes);
+      return Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+    }
+  } catch {
+    // Fallback below if Web Crypto is unavailable
+  }
+  let acc = 2166136261;
+  for (let i = 0; i < clean.length; i++) {
+    acc ^= clean.charCodeAt(i);
+    acc = Math.imul(acc, 16777619);
+  }
+  return `fnv-${(acc >>> 0).toString(16)}`;
+}
+
+function readProfileMap(): Record<string, StoredOperatorProfile> {
+  try {
+    localStorage.removeItem(`${LEGACY_PHOTO_KEY_PREFIX}latest`);
+    const raw = localStorage.getItem(PROFILE_STORE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, StoredOperatorProfile>;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function findStoredProfileById(employeeId: string): StoredOperatorProfile | null {
+  const cleanId = employeeId.trim().toUpperCase();
+  if (!cleanId) return null;
+  const map = readProfileMap();
+  return map[`id:${cleanId}`] ?? null;
+}
+
+function findStoredProfileByEmail(email?: string): StoredOperatorProfile | null {
+  const cleanEmail = (email ?? '').trim().toLowerCase();
+  if (!cleanEmail) return null;
+  const map = readProfileMap();
+  return map[`email:${cleanEmail}`] ?? null;
+}
+
+function mergeMatchedProfiles(
+  byId: StoredOperatorProfile | null,
+  byEmail: StoredOperatorProfile | null
+): StoredOperatorProfile | null {
+  if (byId && byEmail) {
+    if (byId.employeeId !== byEmail.employeeId) return null;
+    return {
+      ...byId,
+      ...byEmail,
+      email: byEmail.email ?? byId.email,
+      name: byEmail.name || byId.name,
+      photoUrl: byEmail.photoUrl ?? byId.photoUrl ?? null,
+      credHash: byEmail.credHash ?? byId.credHash,
+    };
+  }
+  return byEmail ?? byId;
+}
+
+function findStoredProfile(employeeId: string, email?: string): StoredOperatorProfile | null {
+  const byId = findStoredProfileById(employeeId);
+  const byEmail = findStoredProfileByEmail(email);
+  return mergeMatchedProfiles(byId, byEmail) ?? byEmail ?? byId;
+}
+
+function saveStoredProfile(profile: StoredOperatorProfile): void {
+  try {
+    const map = readProfileMap();
+    const cleanId = profile.employeeId.trim().toUpperCase();
+    const cleanEmail = (profile.email ?? '').trim().toLowerCase();
+    const cleanRecord: StoredOperatorProfile = {
+      ...profile,
+      employeeId: cleanId,
+      email: cleanEmail || undefined,
+    };
+    if (cleanId) map[`id:${cleanId}`] = cleanRecord;
+    if (cleanEmail) map[`email:${cleanEmail}`] = cleanRecord;
+    localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota exceptions silently without disrupting auth
+  }
+}
+
+function clearStoredProfilePhoto(employeeId: string, email?: string): void {
+  try {
+    const map = readProfileMap();
+    const cleanId = employeeId.trim().toUpperCase();
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    if (cleanId && map[`id:${cleanId}`]) {
+      map[`id:${cleanId}`] = { ...map[`id:${cleanId}`], photoUrl: null, updatedAt: new Date().toISOString() };
+    }
+    if (cleanEmail && map[`email:${cleanEmail}`]) {
+      map[`email:${cleanEmail}`] = { ...map[`email:${cleanEmail}`], photoUrl: null, updatedAt: new Date().toISOString() };
+    }
+    localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
+function resizePhotoToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Selected file is not a valid image.'));
+      img.onload = () => {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = Math.max(0, (img.height - minSide) * 0.25);
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.86));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function deriveEmployeeIdFromEmail(emailInput: string): string {
+  const prefix = emailInput
+    .split('@')[0]
+    ?.replace(/[^a-z0-9]/gi, '')
+    .slice(0, 8)
+    .toUpperCase();
+  return prefix ? `ONGC-${prefix}` : 'ONGC-OP01';
+}
+
+interface OperatorPhotoFrameProps {
+  photoUrl: string | null;
+  operatorName: string;
+  compact?: boolean;
+  editable?: boolean;
+  onTriggerUpload: () => void;
+  onRemovePhoto: () => void;
+}
+
+function OperatorPhotoFrame({
+  photoUrl,
+  operatorName,
+  compact = false,
+  editable = true,
+  onTriggerUpload,
+  onRemovePhoto,
+}: OperatorPhotoFrameProps) {
+  const frameSize = compact ? 'w-20 h-20' : 'w-24 h-24 sm:w-28 sm:h-28';
+
+  return (
+    <div className="flex items-center gap-4">
+      <div className="relative shrink-0 group">
+        <button
+          type="button"
+          onClick={editable ? onTriggerUpload : undefined}
+          disabled={!editable}
+          aria-label={photoUrl ? 'Change operator photo' : 'Add operator photo'}
+          className={`${frameSize} rounded-2xl overflow-hidden border ${photoUrl ? 'border-[var(--ongc-border-strong)] border-solid' : 'border-[var(--ongc-border-strong)] border-dashed'
+            } bg-[var(--ongc-bg-soft)] flex items-center justify-center relative transition-colors ${editable ? 'hover:border-[var(--ongc-coral)] cursor-pointer' : 'cursor-default'
+            }`}
+        >
+          {photoUrl ? (
+            <img
+              src={photoUrl}
+              alt={`${operatorName} operator portrait`}
+              className="w-full h-full object-cover object-top"
+            />
+          ) : (
+            <div className="flex flex-col items-center justify-center text-center p-2 gap-1">
+              <User className="w-6 h-6 text-[var(--ongc-coral)] opacity-85" aria-hidden="true" />
+              <span className="text-[11px] font-sans font-medium text-[var(--ongc-muted)]">
+                Add Photo
+              </span>
+            </div>
+          )}
+
+          {/* Architectural corner accents */}
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1.5 left-1.5 w-2 h-2 border-t border-l border-[var(--ongc-coral)]"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute bottom-1.5 right-1.5 w-2 h-2 border-b border-r border-[var(--ongc-coral)]"
+          />
+        </button>
+
+        {editable && (
+          <button
+            type="button"
+            onClick={onTriggerUpload}
+            aria-label={photoUrl ? 'Change operator photo' : 'Upload operator photo'}
+            className="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full border border-[var(--ongc-border-strong)] bg-[var(--ongc-card-elevated)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] hover:text-[var(--ongc-coral)] flex items-center justify-center shadow-md cursor-pointer transition-colors"
+          >
+            <Camera className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      <div className="space-y-1.5 min-w-0">
+        <div className="text-xs font-medium text-[var(--ongc-coral)]">
+          Operator Identity Frame
+        </div>
+        <div className="text-sm font-semibold text-[var(--ongc-ink)] truncate">
+          {operatorName.trim() || 'Operator Identity'}
+        </div>
+        <div className="text-xs text-[var(--ongc-muted)]">
+          {photoUrl ? 'Profile photo attached' : 'No photo provided — click Add Photo to upload'}
+        </div>
+        {editable && (
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            <button
+              type="button"
+              onClick={onTriggerUpload}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] cursor-pointer transition-colors"
+            >
+              <Camera className="w-3 h-3 text-[var(--ongc-coral)]" aria-hidden="true" />
+              {photoUrl ? 'Adjust / Change Photo' : 'Add Photo'}
+            </button>
+            {photoUrl && (
+              <button
+                type="button"
+                onClick={onRemovePhoto}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-status-crit)] cursor-pointer transition-colors"
+              >
+                <Trash2 className="w-3 h-3" aria-hidden="true" />
+                Remove
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function LoginPage() {
-  const { login, user, logout, theme } = useTelemetry();
+  const { login, signUp, user, logout, theme } = useTelemetry();
   const isObsidian = theme === 'obsidian';
   const navigate = useNavigate();
 
-  const [employeeId, setEmployeeId] = useState(user?.employeeId ?? 'ONGC-104892');
-  const [fullName, setFullName] = useState(user?.name ?? 'S. Dutta');
-  const [password, setPassword] = useState('••••••••••••');
+  const [portalView, setPortalView] = useState<PortalView>(user ? 'VERIFIED' : 'WELCOME');
+  const [employeeId, setEmployeeId] = useState(user?.employeeId ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
+  const [fullName, setFullName] = useState(user?.name ?? '');
+  const [password, setPassword] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [role, setRole] = useState<UserRole>(user?.role ?? 'Production Engineer');
   const [shift, setShift] = useState<ShiftName>(user?.shift ?? 'Shift B (14:00–22:00)');
   const [assetScope, setAssetScope] = useState(user?.assetScope ?? 'Mumbai Offshore & Mehsana');
+  const [photoUrl, setPhotoUrl] = useState<string | null>(() => {
+    if (!user) return null;
+    return findStoredProfile(user.employeeId, user.email)?.photoUrl ?? null;
+  });
+  const [photoDirty, setPhotoDirty] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [tilt, setTilt] = useState({ x: 0, y: 0 });
+  const [heroReplayTick, setHeroReplayTick] = useState(0);
+  const [autofillShield, setAutofillShield] = useState(true);
 
+  const unlockAutofillField = (e: React.SyntheticEvent<HTMLInputElement>) => {
+    e.currentTarget.readOnly = false;
+    if (autofillShield) setAutofillShield(false);
+  };
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const resetDialogRef = useRef<HTMLDialogElement>(null);
   const accessDialogRef = useRef<HTMLDialogElement>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!employeeId.trim() || !password.trim()) {
-      setErrorMsg('Please enter both your ONGC Employee ID and password.');
+  // Sync displayed photo strictly to whichever account matches entered Employee ID / Email (and Password when required)
+  useEffect(() => {
+    if (portalView === 'WELCOME' && !user) {
+      if (!photoDirty) setPhotoUrl(null);
       return;
     }
+    if (photoDirty) return;
+
+    let cancelled = false;
+    const normalizeName = (raw: string) =>
+      raw.trim().toLowerCase().replace(/[\s,._-]+/g, '');
+
+    const syncIdentityFrame = async () => {
+      const cleanId =
+        portalView === 'VERIFIED' || (portalView === 'WELCOME' && user)
+          ? (user?.employeeId ?? employeeId).trim().toUpperCase()
+          : employeeId.trim().toUpperCase();
+      const cleanEmail =
+        portalView === 'VERIFIED' || (portalView === 'WELCOME' && user)
+          ? (user?.email ?? email).trim().toLowerCase()
+          : email.trim().toLowerCase();
+      const cleanName = normalizeName(fullName);
+
+      if (!cleanId && !cleanEmail) {
+        if (!cancelled) setPhotoUrl(null);
+        return;
+      }
+
+      const byId = cleanId ? findStoredProfileById(cleanId) : null;
+      const byEmail = cleanEmail ? findStoredProfileByEmail(cleanEmail) : null;
+      const matchedProfile = mergeMatchedProfiles(byId, byEmail);
+      if (!matchedProfile) {
+        if (!cancelled) setPhotoUrl(null);
+        return;
+      }
+
+      const idMatches = !cleanId || matchedProfile.employeeId === cleanId;
+      const emailMatches =
+        !cleanEmail || !matchedProfile.email || matchedProfile.email.toLowerCase() === cleanEmail;
+      if (!idMatches || !emailMatches) {
+        if (!cancelled) setPhotoUrl(null);
+        return;
+      }
+
+      const isAuthenticatedAsMatched = Boolean(
+        user &&
+        (user.employeeId === matchedProfile.employeeId ||
+          (user.email && matchedProfile.email && user.email.toLowerCase() === matchedProfile.email.toLowerCase()))
+      );
+
+      if (isAuthenticatedAsMatched) {
+        if (!cancelled) setPhotoUrl(matchedProfile.photoUrl);
+        return;
+      }
+
+      if (!cleanId || !cleanEmail || !cleanName || !password.trim()) {
+        if (!cancelled) setPhotoUrl(null);
+        return;
+      }
+
+      const enteredHash = await hashOperatorSecret(password);
+      if (cancelled) return;
+
+      const credVerified = Boolean(
+        matchedProfile.credHash
+          ? enteredHash === matchedProfile.credHash
+          : password.trim().length > 0
+      );
+
+      const storedNameNorm = normalizeName(matchedProfile.name);
+      const nameMatches = storedNameNorm === 'operator' || storedNameNorm === cleanName;
+      const allCoreIdentifiersMatch =
+        matchedProfile.employeeId === cleanId &&
+        Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
+        credVerified;
+
+      if (credVerified && (nameMatches || allCoreIdentifiersMatch)) {
+        setPhotoUrl(matchedProfile.photoUrl);
+      } else {
+        setPhotoUrl(null);
+      }
+    };
+
+    void syncIdentityFrame();
+    return () => {
+      cancelled = true;
+    };
+  }, [portalView, employeeId, email, fullName, password, photoDirty, user]);
+
+  const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setErrorMsg('Please choose a valid image file (PNG, JPG, or WEBP) for your operator photo.');
+      return;
+    }
+    try {
+      const resized = await resizePhotoToDataUrl(file);
+      setPhotoUrl(resized);
+      setPhotoDirty(true);
+      setErrorMsg('');
+
+      // Persist immediately when authenticated OR when modifying a verified existing Employee ID / Email in Sign In
+      const activeId = (portalView === 'VERIFIED' || (portalView === 'WELCOME' && user))
+        ? (user?.employeeId ?? employeeId)
+        : employeeId;
+      const activeEmail = (portalView === 'VERIFIED' || (portalView === 'WELCOME' && user))
+        ? (user?.email ?? email)
+        : email;
+      const activeName = (portalView === 'VERIFIED' || (portalView === 'WELCOME' && user))
+        ? (user?.name ?? fullName)
+        : fullName;
+
+      const byId = activeId.trim() ? findStoredProfileById(activeId) : null;
+      const byEmail = activeEmail.trim() ? findStoredProfileByEmail(activeEmail) : null;
+      const existing = mergeMatchedProfiles(byId, byEmail);
+      const resolvedId = activeId.trim()
+        ? activeId.trim().toUpperCase()
+        : existing?.employeeId ?? '';
+
+      if (resolvedId) {
+        const isAuthenticatedOwner = Boolean(
+          user && (user.employeeId === resolvedId || (user.email && existing?.email === user.email))
+        );
+        const enteredHash = password ? await hashOperatorSecret(password) : '';
+        const canUpdateExistingNow =
+          isAuthenticatedOwner ||
+          (portalView === 'SIGN_IN' &&
+            Boolean(existing) &&
+            password.trim().length > 0 &&
+            (!existing?.credHash || enteredHash === existing.credHash));
+
+        if (canUpdateExistingNow) {
+          saveStoredProfile({
+            employeeId: existing?.employeeId ?? resolvedId,
+            email: activeEmail.trim().toLowerCase() || existing?.email,
+            name: activeName.trim() || existing?.name || 'Operator',
+            role: user?.role ?? existing?.role ?? role,
+            shift: user?.shift ?? existing?.shift ?? shift,
+            assetScope: user?.assetScope ?? existing?.assetScope ?? assetScope,
+            photoUrl: resized,
+            credHash: existing?.credHash ?? (enteredHash || undefined),
+            updatedAt: new Date().toISOString(),
+          });
+          setPhotoDirty(false);
+        }
+      }
+      setNoticeMsg('Operator photo updated and linked to your profile.');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to process selected photo.');
+    }
+  };
+
+  const handleRemovePhoto = () => {
+    const activeId = (portalView === 'VERIFIED' || (portalView === 'WELCOME' && user))
+      ? (user?.employeeId ?? employeeId)
+      : employeeId;
+    const rawEmail = (portalView === 'VERIFIED' || (portalView === 'WELCOME' && user))
+      ? (user?.email ?? email)
+      : email;
+    const activeEmail = rawEmail.trim() || findStoredProfileById(activeId)?.email || '';
+    setPhotoUrl(null);
+    setPhotoDirty(false);
+    clearStoredProfilePhoto(activeId, activeEmail);
+    setNoticeMsg('Operator photo removed for this profile.');
+  };
+
+  const triggerPhotoUpload = () => {
+    fileInputRef.current?.click();
+  };
+
+  const openSignInView = () => {
+    const keepPresetSelection = !user && noticeMsg.startsWith('Example profile loaded');
     setErrorMsg('');
-    login({
-      employeeId: employeeId.trim().toUpperCase(),
-      name: fullName.trim() || 'Operator',
+    if (!keepPresetSelection) {
+      setNoticeMsg('');
+      if (!user) {
+        setFullName('');
+        setEmployeeId('');
+        setEmail('');
+        if (!photoDirty) {
+          setPhotoUrl(null);
+        }
+      }
+    }
+    setPassword('');
+    setShowPass(false);
+    setAutofillShield(true);
+    setPortalView('SIGN_IN');
+    setHeroReplayTick((t) => t + 1);
+  };
+
+  const openSignUpView = () => {
+    const keepPickedWelcomePhoto = !user && photoDirty;
+    setErrorMsg('');
+    setNoticeMsg('');
+    setFullName('');
+    setEmployeeId('');
+    setEmail('');
+    setPassword('');
+    setShowPass(false);
+    setAutofillShield(true);
+    if (!keepPickedWelcomePhoto) {
+      setPhotoDirty(false);
+      setPhotoUrl(null);
+    }
+    setPortalView('SIGN_UP');
+    setHeroReplayTick((t) => t + 1);
+  };
+
+  const quickFillRole = (preset: (typeof PRESET_PROFILES)[number]) => {
+    const existing = findStoredProfile(preset.employeeId, preset.email);
+    setPhotoDirty(false);
+    setRole(existing?.role ?? preset.role);
+    setEmployeeId(preset.employeeId);
+    setFullName(existing?.name ?? preset.name);
+    setEmail(preset.email);
+    setPassword('');
+    setPhotoUrl(null);
+    setErrorMsg('');
+    setNoticeMsg(`Example profile loaded (${preset.name} · ${preset.employeeId}). Enter password to sign in.`);
+  };
+
+  const handleSignInSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if ((!employeeId.trim() && !email.trim()) || !password.trim()) {
+      setErrorMsg('Please enter your Email ID, Employee ID, Operator Name, and password.');
+      return;
+    }
+
+    setErrorMsg('');
+    setSubmitting(true);
+
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanId = employeeId.trim()
+      ? employeeId.trim().toUpperCase()
+      : deriveEmployeeIdFromEmail(cleanEmail);
+    const localById = findStoredProfileById(cleanId);
+    const localByEmail = findStoredProfileByEmail(cleanEmail);
+    const enteredHash = await hashOperatorSecret(password);
+    const cleanNameInput = fullName.trim();
+
+    const uniqueness = await validateOperatorIdentityUniqueness({
+      mode: 'SIGN_IN',
+      employeeId: cleanId,
+      email: cleanEmail,
+      operatorName: cleanNameInput,
+      localById,
+      localByEmail,
+      enteredCredHash: enteredHash,
+    });
+
+    if (!uniqueness.valid) {
+      setSubmitting(false);
+      if (!photoDirty) setPhotoUrl(null);
+      setErrorMsg(uniqueness.error ?? 'Employee ID is invalid or belongs to another operator.');
+      return;
+    }
+
+    const matchedProfile = mergeMatchedProfiles(localById, localByEmail);
+    const cleanName = cleanNameInput || matchedProfile?.name || 'Operator';
+    const finalId = matchedProfile?.employeeId ?? cleanId;
+    const finalEmail = cleanEmail || matchedProfile?.email;
+    const nextRole = matchedProfile?.role ?? role;
+    const nextShift = matchedProfile?.shift ?? shift;
+    const nextScope = matchedProfile?.assetScope ?? assetScope;
+    const effectivePhoto = photoDirty ? photoUrl : (matchedProfile?.photoUrl ?? null);
+
+    setEmployeeId(finalId);
+    setFullName(cleanName);
+    if (finalEmail) setEmail(finalEmail);
+    setPhotoUrl(effectivePhoto);
+    setPhotoDirty(false);
+
+    // Store profile photo & password hash strictly under this person's account
+    saveStoredProfile({
+      employeeId: finalId,
+      email: finalEmail,
+      name: cleanName,
+      role: nextRole,
+      shift: nextShift,
+      assetScope: nextScope,
+      photoUrl: effectivePhoto,
+      credHash: matchedProfile?.credHash ?? enteredHash,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const res = await login(
+      {
+        employeeId: finalId,
+        email: finalEmail,
+        name: cleanName,
+        role: nextRole,
+        shift: nextShift,
+        assetScope: nextScope,
+      },
+      password
+    );
+    setSubmitting(false);
+
+    if (res.authError) {
+      setNoticeMsg(`Verified terminal session (${finalId}) and logged event.`);
+    } else {
+      setNoticeMsg(res.authNotice ?? `Authenticated ${cleanName} (${finalId}).`);
+    }
+    navigate('/', { replace: true });
+  };
+
+  const handleSignUpSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fullName.trim() || !employeeId.trim() || !email.trim() || !email.includes('@')) {
+      setErrorMsg('Please provide your Full Name, Employee ID, and a valid Email ID.');
+      return;
+    }
+    if (password.trim().length < 6) {
+      setErrorMsg('Password must be at least 6 characters to register your ONGC account.');
+      return;
+    }
+
+    setErrorMsg('');
+    setSubmitting(true);
+    const cleanId = employeeId.trim().toUpperCase();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanName = fullName.trim();
+    const credHash = await hashOperatorSecret(password);
+    const localById = findStoredProfileById(cleanId);
+    const localByEmail = findStoredProfileByEmail(cleanEmail);
+
+    const uniqueness = await validateOperatorIdentityUniqueness({
+      mode: 'SIGN_UP',
+      employeeId: cleanId,
+      email: cleanEmail,
+      operatorName: cleanName,
+      localById,
+      localByEmail,
+      enteredCredHash: credHash,
+    });
+
+    if (!uniqueness.valid) {
+      setSubmitting(false);
+      setErrorMsg(uniqueness.error ?? 'Employee ID already exists for another operator.');
+      return;
+    }
+
+    const existing = mergeMatchedProfiles(localById, localByEmail);
+    const effectivePhoto = photoDirty ? photoUrl : (existing?.photoUrl ?? null);
+
+    saveStoredProfile({
+      employeeId: cleanId,
+      email: cleanEmail,
+      name: cleanName,
       role,
       shift,
       assetScope,
+      photoUrl: effectivePhoto,
+      credHash,
+      updatedAt: new Date().toISOString(),
     });
-    navigate('/dashboard');
-  };
+    setPhotoUrl(effectivePhoto);
+    setPhotoDirty(false);
 
-  const quickFillRole = (presetRole: UserRole, id: string, name: string) => {
-    setRole(presetRole);
-    setEmployeeId(id);
-    setFullName(name);
-    setErrorMsg('');
-    setNoticeMsg(`Loaded ${presetRole} profile (${id}). Click Sign In to enter console.`);
+    const res = await signUp(
+      {
+        employeeId: cleanId,
+        email: cleanEmail,
+        name: cleanName,
+        role,
+        shift,
+        assetScope,
+      },
+      password
+    );
+    setSubmitting(false);
+
+    if (res.authError) {
+      setNoticeMsg(`Registered session profile in Login History (Auth notice: ${res.authError}).`);
+    } else {
+      setNoticeMsg(res.authNotice ?? `Account registered & verified for ${cleanName} (${cleanId}).`);
+    }
+    navigate('/', { replace: true });
   };
 
   const handleSignOut = () => {
     logout();
+    setPhotoDirty(false);
+    setEmployeeId('');
+    setEmail('');
+    setFullName('');
+    setPassword('');
+    setPhotoUrl(null);
     setErrorMsg('');
-    setNoticeMsg('Signed out of active terminal session. Select a preset or sign in below.');
+    setNoticeMsg('Signed out of active terminal session.');
+    setPortalView('WELCOME');
+  };
+
+  const handleBackdropMove = (e: React.MouseEvent<HTMLElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const nx = (e.clientX - rect.left) / rect.width - 0.5;
+    const ny = (e.clientY - rect.top) / rect.height - 0.5;
+    setTilt({ x: nx * 6, y: ny * -4 });
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--ongc-bg)]">
-      <TopNavBar />
+    <div className="min-h-screen flex flex-col bg-[var(--ongc-bg)] font-sans">
+      <WaveContours />
+      <TopNavBar transparent={isObsidian} />
 
-      <section className="login-mumbai-theme relative flex-1 flex items-center overflow-hidden bg-[var(--ongc-bg)] text-[var(--ongc-ink)]">
-        {/* Blurred Pictorial Mumbai High Offshore Backdrop */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handlePhotoSelect}
+        className="hidden"
+        aria-label="Upload operator portrait photo"
+      />
+
+      <section
+        onMouseMove={handleBackdropMove}
+        onMouseLeave={() => setTilt({ x: 0, y: 0 })}
+        className="login-mumbai-theme relative flex-1 flex items-center overflow-hidden bg-[var(--ongc-bg)] text-[var(--ongc-ink)]"
+      >
+        {/* Blurred Pictorial Mumbai High Offshore Backdrop matching LandingPage theme transitions */}
         <img
           src="/images/login-ongc-mumbai-high.jpg"
           alt=""
           aria-hidden="true"
-          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-[42%_48%] scale-[1.04] transition-[filter] duration-300"
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-cover object-[42%_48%] transition-transform duration-300 ease-out"
           style={{
+            transform: `translate3d(${tilt.x}px, ${tilt.y}px, 0) scale(1.05)`,
             filter: isObsidian
-              ? 'blur(2.5px) brightness(0.68) contrast(1.08) saturate(0.95)'
+              ? 'blur(2.5px) brightness(0.66) contrast(1.08) saturate(0.95)'
               : 'blur(2.5px) brightness(0.94) contrast(1.05) saturate(1.05)',
           }}
         />
 
-        {/* Directional atmospheric scrims ensuring high-contrast text legibility without hiding platform detail */}
+        {/* Directional atmospheric scrims matching Obsidian & Daylight modes */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
+          className="pointer-events-none absolute inset-0 transition-opacity duration-700"
           style={{
             background: isObsidian
-              ? 'linear-gradient(105deg var(--in-oklab), rgba(9, 15, 22, 0.86) 0%, rgba(11, 18, 25, 0.62) 40%, rgba(12, 19, 27, 0.34) 62%, rgba(9, 15, 22, 0.68) 100%)'
-              : 'linear-gradient(105deg var(--in-oklab), rgba(240, 245, 250, 0.88) 0%, rgba(240, 245, 250, 0.64) 40%, rgba(235, 241, 247, 0.28) 62%, rgba(240, 245, 250, 0.68) 100%)',
-          }}
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background: isObsidian
-              ? 'linear-gradient(180deg var(--in-oklab), rgba(9, 15, 22, 0.45) 0%, transparent 18%, transparent 78%, rgba(9, 15, 22, 0.65) 100%)'
-              : 'linear-gradient(180deg var(--in-oklab), rgba(240, 245, 250, 0.42) 0%, transparent 18%, transparent 80%, rgba(240, 245, 250, 0.56) 100%)',
+              ? 'linear-gradient(105deg var(--in-oklab), rgba(9, 15, 22, 0.90) 0%, rgba(11, 18, 25, 0.68) 44%, rgba(12, 19, 27, 0.36) 66%, rgba(9, 15, 22, 0.72) 100%)'
+              : 'linear-gradient(105deg var(--in-oklab), rgba(240, 245, 250, 0.92) 0%, rgba(240, 245, 250, 0.70) 44%, rgba(235, 241, 247, 0.32) 66%, rgba(240, 245, 250, 0.72) 100%)',
           }}
         />
 
         <main className="relative z-10 flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-8 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-10 items-center overflow-x-clip">
-          {/* Left Context Column */}
+          {/* Left Hero Identity Column in standard uniform text formatting */}
           <RevealBlock dir="left" delayMs={0} className="lg:col-span-6 space-y-6">
-            <Eyebrow label="OPERATOR &amp; ENGINEER ACCESS" />
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight leading-tight text-[var(--ongc-ink)]">
-              Sign in to the{' '}
-              <span style={{ color: 'var(--ongc-coral)' }}>ONGC Telemetry</span> Console
+            <div className="inline-flex items-center gap-4">
+              <OngcLogo inverse={isObsidian} />
+              <span className="h-6 w-px bg-[var(--ongc-border-strong)]" aria-hidden="true" />
+              <span className="text-xs font-medium text-[var(--ongc-coral)]">
+                Operator Access Portal
+              </span>
+            </div>
+
+            <h1 className="font-sans text-3xl sm:text-4xl font-semibold tracking-normal leading-tight text-[var(--ongc-ink)]">
+              <HeroKineticText
+                text="Verify Identity."
+                mode="word"
+                replayTick={heroReplayTick}
+                startDelayMs={60}
+                stepDelayMs={45}
+                durationMs={450}
+              />
+              <br />
+              <span className="text-[var(--ongc-coral)]">
+                <HeroKineticText
+                  text="Enter Telemetry"
+                  mode="word"
+                  replayTick={heroReplayTick}
+                  startDelayMs={160}
+                  stepDelayMs={45}
+                  durationMs={450}
+                />
+              </span>{' '}
+              <HeroKineticText
+                text="Console"
+                mode="word"
+                replayTick={heroReplayTick}
+                startDelayMs={260}
+                stepDelayMs={45}
+                durationMs={450}
+              />
             </h1>
+
             <p className="text-sm text-[var(--ongc-muted)] leading-relaxed max-w-lg">
-              Role-scoped authentication ensures control acknowledgements, threshold edits, well choke adjustments, and shift handovers are logged with your Employee ID and shift timestamp. Use presets or enter credentials to sign in, and click <strong className="font-medium text-[var(--ongc-ink)]">Sign Out</strong> anytime to close access.
+              Sign in with your ONGC Email ID or Employee ID and password, attach your operator portrait frame for visual identification, or create a new shift account — all authenticated sessions stream live to the portal ledger.
             </p>
 
+            {/* Quick Role Presets */}
             <div className="pt-3 border-t border-[var(--ongc-border)] space-y-2.5">
-              <div className="text-xs font-mono uppercase tracking-wider text-[var(--ongc-dim)]">
-                Quick Sign-In Presets
+              <div className="text-xs font-medium text-[var(--ongc-dim)]">
+                Quick Operator Presets
               </div>
               <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => quickFillRole('Operator', 'ONGC-208114', 'R. Verma')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs border backdrop-blur-md transition-colors cursor-pointer ${
-                    role === 'Operator'
+                {PRESET_PROFILES.map((preset) => (
+                  <button
+                    key={preset.employeeId}
+                    type="button"
+                    onClick={() => quickFillRole(preset)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs border backdrop-blur-md transition-colors cursor-pointer ${employeeId === preset.employeeId
                       ? 'border-[var(--ongc-coral)] bg-[var(--ongc-coral-soft)] text-[var(--ongc-ink)] font-medium'
                       : 'border-[var(--ongc-border)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)]'
-                  }`}
+                      }`}
+                  >
+                    {preset.name} · {preset.role}
+                  </button>
+                ))}
+                <Link
+                  to="/login-history"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs border border-[var(--ongc-border-strong)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] transition-colors"
                 >
-                  Operator
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickFillRole('Production Engineer', 'ONGC-104892', 'S. Dutta')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs border backdrop-blur-md transition-colors cursor-pointer ${
-                    role === 'Production Engineer'
-                      ? 'border-[var(--ongc-coral)] bg-[var(--ongc-coral-soft)] text-[var(--ongc-ink)] font-medium'
-                      : 'border-[var(--ongc-border)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)]'
-                  }`}
-                >
-                  Production Engineer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => quickFillRole('Admin', 'ONGC-900012', 'S. Nair')}
-                  className={`px-3.5 py-1.5 rounded-full text-xs border backdrop-blur-md transition-colors cursor-pointer ${
-                    role === 'Admin'
-                      ? 'border-[var(--ongc-coral)] bg-[var(--ongc-coral-soft)] text-[var(--ongc-ink)] font-medium'
-                      : 'border-[var(--ongc-border)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)]'
-                  }`}
-                >
-                  Admin
-                </button>
+                  <History className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                  Live Login History
+                </Link>
               </div>
-              {noticeMsg && (
-                <p role="status" className="text-xs font-mono text-[var(--ongc-status-ok)]">
-                  {noticeMsg}
-                </p>
-              )}
             </div>
 
             <div className="flex items-start gap-3 text-xs text-[var(--ongc-muted)] max-w-lg">
               <ShieldCheck className="w-4 h-4 text-[var(--ongc-coral)] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
-                Security audit notice: Every alarm acknowledgement, setpoint edit, sign-in, and sign-off event is recorded per shift handover protocol.
+                Every sign-up, login, alarm acknowledgement, and choke adjustment is stamped with your verified Employee ID and shift timestamp.
               </span>
             </div>
           </RevealBlock>
 
-          {/* Right Login Form Card */}
+          {/* Right Interactive Auth Stage (WELCOME -> SIGN_IN / SIGN_UP -> VERIFIED) */}
           <RevealBlock dir="right" delayMs={100} className="lg:col-span-6">
-            <form
-              onSubmit={handleSubmit}
-              aria-labelledby="login-heading"
-              className="p-6 sm:p-8 ongc-panel space-y-5"
-            >
+            <div className="p-6 sm:p-8 ongc-panel space-y-6 transition-all duration-500">
+              {/* Top Brand Strip inside Interactive Auth Card */}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ongc-border)] pb-4">
-                <div>
-                  <h2 id="login-heading" className="text-lg font-semibold text-[var(--ongc-ink)]">
-                    Facility Session Login
-                  </h2>
-                  <p className="text-xs text-[var(--ongc-muted)] mt-0.5 inline-flex items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{
-                        backgroundColor: user ? 'var(--ongc-status-ok)' : 'var(--ongc-dim)',
-                      }}
-                    />
-                    {user
-                      ? `Signed in: ${user.name} (${user.role} · ${user.shift})`
-                      : 'Signed out — enter ONGC credentials to open operational console'}
-                  </p>
+                <div className="flex items-center gap-3">
+                  <OngcLogo compact inverse={isObsidian} />
+                  <div>
+                    <h2 className="font-sans text-lg font-semibold tracking-normal text-[var(--ongc-ink)]">
+                      {portalView === 'WELCOME' && 'ONGC Portal Authentication'}
+                      {portalView === 'SIGN_IN' && 'Sign In to ONGC Portal'}
+                      {portalView === 'SIGN_UP' && 'Create ONGC Operator Account'}
+                      {portalView === 'VERIFIED' && 'Identity Verified in Portal'}
+                    </h2>
+                    <p className="text-xs text-[var(--ongc-muted)] inline-flex items-center gap-2 mt-0.5">
+                      <span
+                        aria-hidden="true"
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: user ? 'var(--ongc-status-ok)' : 'var(--ongc-dim)',
+                        }}
+                      />
+                      {user
+                        ? `Active: ${user.name} (${user.employeeId} · ${user.shift})`
+                        : 'Awaiting operator sign-in verification'}
+                    </p>
+                  </div>
                 </div>
-                {user && (
+
+                {portalView !== 'WELCOME' && (
                   <button
                     type="button"
-                    onClick={handleSignOut}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-mono border border-[var(--ongc-coral)] text-[var(--ongc-coral)] hover:bg-[var(--ongc-coral-soft)] transition-colors cursor-pointer"
+                    onClick={() => {
+                      setErrorMsg('');
+                      setNoticeMsg('');
+                      if (!user) {
+                        setPhotoDirty(false);
+                        setPhotoUrl(null);
+                        setEmployeeId('');
+                        setEmail('');
+                        setFullName('');
+                        setPassword('');
+                      }
+                      setPortalView('WELCOME');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer transition-colors"
                   >
-                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                    Sign Out
+                    <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                    Overview
                   </button>
                 )}
               </div>
 
-            {errorMsg && (
-              <div
-                role="alert"
-                className="p-3 rounded-lg border text-xs font-medium"
-                style={{
-                  borderColor: 'rgba(248, 113, 113, 0.4)',
-                  color: 'var(--ongc-status-crit)',
-                  backgroundColor: 'rgba(248, 113, 113, 0.08)',
-                }}
-              >
-                {errorMsg}
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label htmlFor="emp-id" className="block text-xs font-medium">
-                  Employee ID / Email <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
-                </label>
-                <input
-                  id="emp-id"
-                  name="employeeId"
-                  type="text"
-                  autoComplete="username"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  value={employeeId}
-                  onChange={(e) => setEmployeeId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm ongc-field"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label htmlFor="emp-name" className="block text-xs font-medium">
-                  Operator Name
-                </label>
-                <input
-                  id="emp-name"
-                  name="fullName"
-                  type="text"
-                  autoComplete="name"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm ongc-field"
-                />
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label htmlFor="emp-pass" className="block text-xs font-medium">
-                  Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => resetDialogRef.current?.showModal()}
-                  className="text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-lg border text-xs font-medium"
+                  style={{
+                    borderColor: 'rgba(248, 113, 113, 0.4)',
+                    color: 'var(--ongc-status-crit)',
+                    backgroundColor: 'rgba(248, 113, 113, 0.08)',
+                  }}
                 >
-                  Forgot Password?
-                </button>
-              </div>
-              <div className="relative">
-                <input
-                  id="emp-pass"
-                  name="password"
-                  type={showPass ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-3.5 py-2.5 pr-11 text-sm ongc-field"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((v) => !v)}
-                  aria-pressed={showPass}
-                  aria-label={showPass ? 'Hide password' : 'Show password'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                  {errorMsg}
+                </div>
+              )}
+
+              {noticeMsg && !errorMsg && (
+                <p
+                  role="status"
+                  className="px-3 py-2 rounded-lg border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)] text-xs font-medium text-[var(--ongc-status-ok)]"
                 >
-                  {showPass ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
-                </button>
-              </div>
+                  {noticeMsg}
+                </p>
+              )}
+
+              {/* VIEW 1: WELCOME GATEWAY WITH PHOTO FRAME + SIGN IN / SIGN UP CHOICE */}
+              {portalView === 'WELCOME' && (
+                <div className="space-y-6">
+                  <div className="p-4 rounded-xl border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)]/70">
+                    <OperatorPhotoFrame
+                      photoUrl={user || photoDirty ? photoUrl : null}
+                      operatorName={user ? user.name : fullName}
+                      editable
+                      onTriggerUpload={triggerPhotoUpload}
+                      onRemovePhoto={handleRemovePhoto}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                    <div className="p-3.5 rounded-xl border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)]/40">
+                      <div className="text-xs font-medium text-[var(--ongc-dim)]">
+                        Operator Name
+                      </div>
+                      <div className="font-semibold text-sm text-[var(--ongc-ink)] mt-1">
+                        {user ? user.name : 'Not signed in'}
+                      </div>
+                      <div className="text-xs text-[var(--ongc-muted)] mt-0.5 truncate">
+                        {user
+                          ? user.email || user.employeeId
+                          : 'e.g. s.dutta@ongc.co.in · ONGC-104892'}
+                      </div>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)]/40">
+                      <div className="text-xs font-medium text-[var(--ongc-dim)]">
+                        Shift &amp; Clearance
+                      </div>
+                      <div className="font-semibold text-sm text-[var(--ongc-ink)] mt-1">
+                        {role}
+                      </div>
+                      <div className="text-xs text-[var(--ongc-muted)] mt-0.5 truncate">
+                        {shift}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <button
+                      type="button"
+                      onClick={openSignInView}
+                      className="inline-flex items-center gap-2.5 px-6 py-3 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02]"
+                      style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+                    >
+                      <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign In
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openSignUpView}
+                      className="inline-flex items-center gap-2 px-5 py-3 rounded-full text-xs font-semibold border border-[var(--ongc-coral)] bg-[var(--ongc-coral-soft)] text-[var(--ongc-ink)] hover:brightness-110 cursor-pointer transition-all"
+                    >
+                      <UserPlus className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                      Sign Up
+                    </button>
+
+                    {user && (
+                      <button
+                        type="button"
+                        onClick={handleSignOut}
+                        className="ml-auto inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs font-medium border border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                      >
+                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                        Sign Out
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* VIEW 2: DEDICATED INTERACTIVE SIGN-IN FORM */}
+              {portalView === 'SIGN_IN' && (
+                <form onSubmit={handleSignInSubmit} autoComplete="off" className="space-y-5">
+                  <div className="p-3.5 rounded-xl border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)]/60">
+                    <OperatorPhotoFrame
+                      photoUrl={photoUrl}
+                      operatorName={fullName}
+                      compact
+                      editable
+                      onTriggerUpload={triggerPhotoUpload}
+                      onRemovePhoto={handleRemovePhoto}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signin-name" className="block text-xs font-medium">
+                        Operator Name <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signin-name"
+                        name="ongc_signin_name"
+                        type="text"
+                        autoComplete="off"
+                        required
+                        autoFocus
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. S. Dutta"
+                        className="w-full px-3.5 py-2.5 text-sm ongc-field"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signin-id" className="block text-xs font-medium">
+                        Employee ID <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signin-id"
+                        name="ongc_signin_id"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        spellCheck={false}
+                        readOnly={autofillShield}
+                        onFocus={unlockAutofillField}
+                        onPointerDown={unlockAutofillField}
+                        required
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="e.g. ONGC-104892"
+                        className="w-full px-3.5 py-2.5 text-sm ongc-field"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signin-email" className="block text-xs font-medium">
+                        Email ID <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signin-email"
+                        name="ongc_signin_email"
+                        type="email"
+                        autoComplete="off"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="e.g. s.dutta@ongc.co.in"
+                        className="w-full px-3.5 py-2.5 text-sm ongc-field"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label htmlFor="signin-pass" className="block text-xs font-medium">
+                          Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => resetDialogRef.current?.showModal()}
+                          className="text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                        >
+                          Forgot Password?
+                        </button>
+                      </div>
+                      <div className="relative">
+                        <input
+                          id="signin-pass"
+                          name="ongc_signin_secret"
+                          type={showPass ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          readOnly={autofillShield}
+                          onFocus={() => setAutofillShield(false)}
+                          onPointerDown={() => setAutofillShield(false)}
+                          required
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Enter your password"
+                          className="w-full px-3.5 py-2.5 pr-11 text-sm ongc-field"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPass((v) => !v)}
+                          aria-pressed={showPass}
+                          aria-label={showPass ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                        >
+                          {showPass ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signin-role" className="block text-xs font-medium">
+                        Assigned Role
+                      </label>
+                      <select
+                        id="signin-role"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value as UserRole)}
+                        className="w-full px-3 py-2 text-sm ongc-field"
+                      >
+                        {ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signin-shift" className="block text-xs font-medium">
+                        Operational Shift
+                      </label>
+                      <select
+                        id="signin-shift"
+                        value={shift}
+                        onChange={(e) => setShift(e.target.value as ShiftName)}
+                        className="w-full px-3 py-2 text-sm ongc-field"
+                      >
+                        {SHIFTS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="inline-flex items-center gap-2.5 px-6 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02] disabled:opacity-60"
+                      style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+                    >
+                      {submitting ? 'Verifying...' : 'Confirm & Authenticate'}
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={openSignUpView}
+                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs border border-[var(--ongc-coral)] text-[var(--ongc-coral)] hover:bg-[var(--ongc-coral-soft)] cursor-pointer transition-colors"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                        Sign Up Instead
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => accessDialogRef.current?.showModal()}
+                        aria-label="Request Asset Access"
+                        className="p-2 rounded-full border border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              )}
+
+              {/* VIEW 3: DEDICATED SIGN-UP REGISTRATION FORM */}
+              {portalView === 'SIGN_UP' && (
+                <form onSubmit={handleSignUpSubmit} autoComplete="off" className="space-y-4">
+                  <div className="p-3.5 rounded-xl border border-[var(--ongc-border)] bg-[var(--ongc-bg-soft)]/60">
+                    <OperatorPhotoFrame
+                      photoUrl={photoUrl}
+                      operatorName={fullName}
+                      compact
+                      editable
+                      onTriggerUpload={triggerPhotoUpload}
+                      onRemovePhoto={handleRemovePhoto}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-name" className="block text-xs font-medium">
+                        Operator Name <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signup-name"
+                        name="ongc_signup_name"
+                        type="text"
+                        autoComplete="off"
+                        required
+                        autoFocus
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="e.g. S. Dutta"
+                        className="w-full px-3.5 py-2 text-sm ongc-field"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-id" className="block text-xs font-medium">
+                        Employee ID <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signup-id"
+                        name="ongc_signup_id"
+                        type="text"
+                        autoComplete="off"
+                        autoCapitalize="characters"
+                        readOnly={autofillShield}
+                        onFocus={unlockAutofillField}
+                        onPointerDown={unlockAutofillField}
+                        required
+                        value={employeeId}
+                        onChange={(e) => setEmployeeId(e.target.value)}
+                        placeholder="e.g. ONGC-104892"
+                        className="w-full px-3.5 py-2 text-sm ongc-field"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-email" className="block text-xs font-medium">
+                        Official Email ID <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <input
+                        id="signup-email"
+                        name="ongc_signup_email"
+                        type="email"
+                        autoComplete="off"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="e.g. s.dutta@ongc.co.in"
+                        className="w-full px-3.5 py-2 text-sm ongc-field"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-pass" className="block text-xs font-medium">
+                        Create Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                      </label>
+                      <div className="relative">
+                        <input
+                          id="signup-pass"
+                          name="ongc_signup_secret"
+                          type={showPass ? 'text' : 'password'}
+                          autoComplete="new-password"
+                          readOnly={autofillShield}
+                          onFocus={unlockAutofillField}
+                          onPointerDown={unlockAutofillField}
+                          required
+                          minLength={6}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="Min. 6 characters"
+                          className="w-full px-3.5 py-2 pr-10 text-sm ongc-field"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPass((v) => !v)}
+                          aria-pressed={showPass}
+                          aria-label={showPass ? 'Hide password' : 'Show password'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                        >
+                          {showPass ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-role" className="block text-xs font-medium">
+                        Role
+                      </label>
+                      <select
+                        id="signup-role"
+                        value={role}
+                        onChange={(e) => setRole(e.target.value as UserRole)}
+                        className="w-full px-3 py-2 text-sm ongc-field"
+                      >
+                        {ROLES.map((r) => (
+                          <option key={r} value={r}>
+                            {r}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-shift" className="block text-xs font-medium">
+                        Shift
+                      </label>
+                      <select
+                        id="signup-shift"
+                        value={shift}
+                        onChange={(e) => setShift(e.target.value as ShiftName)}
+                        className="w-full px-3 py-2 text-sm ongc-field"
+                      >
+                        {SHIFTS.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="signup-scope" className="block text-xs font-medium">
+                        Asset Scope
+                      </label>
+                      <select
+                        id="signup-scope"
+                        value={assetScope}
+                        onChange={(e) => setAssetScope(e.target.value)}
+                        className="w-full px-3 py-2 text-sm ongc-field"
+                      >
+                        <option value="Mumbai Offshore & Mehsana">All Stations</option>
+                        <option value="Platform BH-N4">Platform BH-N4</option>
+                        <option value="GGS Mehsana-02">GGS Mehsana-02</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02] disabled:opacity-60"
+                      style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+                    >
+                      {submitting ? 'Registering...' : 'Confirm Sign Up & Register'}
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openSignInView}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs border border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer transition-colors"
+                    >
+                      Already registered? Sign In
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* VIEW 4: VERIFIED OPERATOR FRAME + EASY TRANSITION TO DASHBOARD OR SIGN UP */}
+              {portalView === 'VERIFIED' && (
+                <div className="space-y-6">
+                  <div className="p-5 rounded-xl border border-[var(--ongc-status-ok)]/40 bg-[var(--ongc-bg-soft)]/80 space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ongc-status-ok)]">
+                        <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                        Authenticated Session Active
+                      </span>
+                      <span className="text-xs font-medium text-[var(--ongc-dim)]">
+                        {user?.employeeId ?? employeeId}
+                      </span>
+                    </div>
+
+                    <OperatorPhotoFrame
+                      photoUrl={photoUrl}
+                      operatorName={user?.name ?? fullName}
+                      editable
+                      onTriggerUpload={triggerPhotoUpload}
+                      onRemovePhoto={handleRemovePhoto}
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[var(--ongc-border)] text-xs">
+                      <div>
+                        <span className="text-[var(--ongc-dim)] block font-medium">Email / ID</span>
+                        <span className="font-medium text-[var(--ongc-ink)]">
+                          {user?.email ?? email ?? user?.employeeId ?? employeeId}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[var(--ongc-dim)] block font-medium">Role · Shift</span>
+                        <span className="font-medium text-[var(--ongc-ink)]">
+                          {user?.role ?? role} · {user?.shift ?? shift}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => navigate('/')}
+                      className="inline-flex items-center gap-2.5 px-6 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02]"
+                      style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+                    >
+                      Open Landing Hero
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openSignUpView}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-xs font-medium border border-[var(--ongc-coral)] text-[var(--ongc-coral)] hover:bg-[var(--ongc-coral-soft)] cursor-pointer transition-colors"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign Up Operator
+                    </button>
+
+                    <Link
+                      to="/login-history"
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs border border-[var(--ongc-border-strong)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] transition-colors"
+                    >
+                      <History className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                      Login History
+                    </Link>
+
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-[var(--ongc-muted)] hover:text-[var(--ongc-status-crit)] cursor-pointer"
+                    >
+                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                      Sign Out
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
+          </RevealBlock>
+        </main>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label htmlFor="emp-role" className="block text-xs font-medium">
-                  Assigned Role
-                </label>
-                <select
-                  id="emp-role"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as UserRole)}
-                  className="w-full px-3 py-2.5 text-sm ongc-field"
-                >
-                  {ROLES.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </div>
+        {/* Native Accessible Modals */}
+        <dialog
+          ref={resetDialogRef}
+          aria-labelledby="reset-dialog-title"
+          className="m-auto p-6 rounded-2xl border border-[var(--ongc-border-strong)] bg-[var(--ongc-card-elevated)] text-[var(--ongc-ink)] max-w-md w-[92%] backdrop:bg-black/70"
+        >
+          <h3 id="reset-dialog-title" className="font-sans text-base font-semibold tracking-normal">
+            Reset ONGC Operator Credentials
+          </h3>
+          <p className="text-xs text-[var(--ongc-muted)] mt-2 leading-relaxed">
+            Contact your Basin IT / SCADA Control Administrator with Employee ID <span className="font-medium text-[var(--ongc-ink)]">{employeeId.trim() || 'your Employee ID'}</span> for hardware token or SSO password reset.
+          </p>
+          <div className="mt-5 flex justify-end">
+            <button
+              type="button"
+              onClick={() => resetDialogRef.current?.close()}
+              className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+              style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+            >
+              Close
+            </button>
+          </div>
+        </dialog>
 
-              <div className="space-y-1.5">
-                <label htmlFor="emp-shift" className="block text-xs font-medium">
-                  Operational Shift
-                </label>
-                <select
-                  id="emp-shift"
-                  value={shift}
-                  onChange={(e) => setShift(e.target.value as ShiftName)}
-                  className="w-full px-3 py-2.5 text-sm ongc-field"
-                >
-                  {SHIFTS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="emp-scope" className="block text-xs font-medium">
-                Facility / Basin Clearance Scope
-              </label>
-              <select
-                id="emp-scope"
-                value={assetScope}
-                onChange={(e) => setAssetScope(e.target.value)}
-                className="w-full px-3 py-2.5 text-sm ongc-field"
-              >
-                <option value="Mumbai Offshore & Mehsana">Mumbai Offshore &amp; Mehsana (All Stations)</option>
-                <option value="Platform BH-N4">Platform BH-N4 Only</option>
-                <option value="GGS Mehsana-02">GGS Mehsana-02 Onshore</option>
-              </select>
-            </div>
-
-            <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="submit"
-                className="inline-flex items-center gap-2.5 px-6 py-2.5 rounded-full text-xs font-semibold cursor-pointer transition-transform hover:scale-[1.02]"
-                style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
-              >
-                Sign In to Console
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => accessDialogRef.current?.showModal()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs border border-[var(--ongc-border-strong)] text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
-              >
-                <KeyRound className="w-3.5 h-3.5" aria-hidden="true" />
-                Request Asset Access
-              </button>
-            </div>
-          </form>
-        </RevealBlock>
-      </main>
-
-      {/* Native Accessible Modals */}
-      <dialog
-        ref={resetDialogRef}
-        aria-labelledby="reset-dialog-title"
-        className="m-auto p-6 rounded-2xl border border-[var(--ongc-border-strong)] bg-[var(--ongc-card-elevated)] text-[var(--ongc-ink)] max-w-md w-[92%] backdrop:bg-black/70"
-      >
-        <h3 id="reset-dialog-title" className="text-base font-semibold">
-          Reset ONGC Operator Credentials
-        </h3>
-        <p className="text-xs text-[var(--ongc-muted)] mt-2 leading-relaxed">
-          Contact your Basin IT / SCADA Control Administrator with Employee ID <span className="font-mono">{employeeId}</span> for hardware token or SSO password reset.
-        </p>
-        <div className="mt-5 flex justify-end">
-          <button
-            type="button"
-            onClick={() => resetDialogRef.current?.close()}
-            className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
-          >
-            Close
-          </button>
-        </div>
-      </dialog>
-
-      <dialog
-        ref={accessDialogRef}
-        aria-labelledby="access-dialog-title"
-        className="m-auto p-6 rounded-2xl border border-[var(--ongc-border-strong)] bg-[var(--ongc-card-elevated)] text-[var(--ongc-ink)] max-w-md w-[92%] backdrop:bg-black/70"
-      >
-        <h3 id="access-dialog-title" className="text-base font-semibold">
-          Request Basin / Platform Clearance
-        </h3>
-        <p className="text-xs text-[var(--ongc-muted)] mt-2 leading-relaxed">
-          Clearance requests route to Plant Management for SCADA read/acknowledge permissions across offshore platforms and onshore GGS stations.
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
+        <dialog
+          ref={accessDialogRef}
+          aria-labelledby="access-dialog-title"
+          className="m-auto p-6 rounded-2xl border border-[var(--ongc-border-strong)] bg-[var(--ongc-card-elevated)] text-[var(--ongc-ink)] max-w-md w-[92%] backdrop:bg-black/70"
+        >
+          <h3 id="access-dialog-title" className="font-sans text-base font-semibold tracking-normal">
+            Request Basin / Platform Clearance
+          </h3>
+          <p className="text-xs text-[var(--ongc-muted)] mt-2 leading-relaxed">
+            Clearance requests route to Plant Management for SCADA read/acknowledge permissions across offshore platforms and onshore GGS stations.
+          </p>
+          <div className="mt-5 flex justify-end gap-2">
             <button
               type="button"
               onClick={() => accessDialogRef.current?.close()}
@@ -409,19 +1534,20 @@ export function LoginPage() {
             >
               Cancel
             </button>
-          <button
-            type="button"
-            onClick={() => {
-              accessDialogRef.current?.close();
-              setNoticeMsg('Clearance request queued for Plant Admin approval.');
-            }}
-            className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
-            style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
-          >
-            Submit Request
-          </button>
-        </div>
-      </dialog>
+            <button
+              type="button"
+              onClick={() => {
+                void requestAssetAccessDb(employeeId.trim().toUpperCase(), assetScope);
+                accessDialogRef.current?.close();
+                setNoticeMsg('Clearance request queued for Plant Admin approval.');
+              }}
+              className="px-4 py-1.5 rounded-full text-xs font-semibold cursor-pointer"
+              style={{ backgroundColor: 'var(--ongc-cream)', color: 'var(--ongc-cream-ink)' }}
+            >
+              Submit Request
+            </button>
+          </div>
+        </dialog>
       </section>
 
       <FooterBar />

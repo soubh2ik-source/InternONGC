@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Activity, AlertOctagon, Flame, Moon, RotateCcw, Save, Sliders, Sun, Wrench } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Activity, AlertOctagon, Flame, History, Moon, RotateCcw, Save, Sliders, Sun, Wrench } from 'lucide-react';
 import { ConsoleLayout } from '@/components/layout/AppShell.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { StatusBadge } from '@/components/ui/StatusBadge.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
+import { saveUnitPreferencesDb } from '@db/supabaseDatabase.ts';
 import type { EquipmentUnit, UnitPreferences } from '@core/types/monitoring.ts';
 
 interface ThresholdDraft {
@@ -354,6 +356,33 @@ export function SettingsPage() {
             </div>
             <div className="text-[var(--ongc-muted)]">
               Role: {user?.role ?? 'Guest'} · Shift: {user?.shift ?? 'N/A'} · Scope: {user?.assetScope ?? 'All Assets'}
+            </div>
+            <div className="pt-2 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void saveUnitPreferencesDb({
+                    employeeId: user?.employeeId ?? 'ONGC-104892',
+                    theme,
+                    units,
+                    pollIntervalMs,
+                    isLive,
+                    simulatorMode,
+                  });
+                  setFeedback('Saved console units, polling cadence, and theme preferences to Supabase.');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--ongc-border-strong)] hover:bg-[var(--ongc-bg-soft)] cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                Save Console Preferences
+              </button>
+              <Link
+                to="/login-history"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium border border-[var(--ongc-border-strong)] hover:bg-[var(--ongc-bg-soft)]"
+              >
+                <History className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                Open Live Login History
+              </Link>
             </div>
           </div>
           </section>

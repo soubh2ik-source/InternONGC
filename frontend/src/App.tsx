@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
-import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
+import React, { useEffect } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
+import { useTelemetry } from '@/context/TelemetryContext.tsx';
 import { AlarmsPage } from '@/pages/monitoring/AlarmsPage.tsx';
 import { AnalyticsPage } from '@/pages/monitoring/AnalyticsPage.tsx';
 import { DashboardPage } from '@/pages/monitoring/DashboardPage.tsx';
@@ -12,6 +13,7 @@ import { ReportsPage } from '@/pages/management/ReportsPage.tsx';
 import { SettingsPage } from '@/pages/management/SettingsPage.tsx';
 import { TopologyPage } from '@/pages/monitoring/TopologyPage.tsx';
 import { WellsPage } from '@/pages/monitoring/WellsPage.tsx';
+import { LoginHistoryPage } from '@db/LoginHistoryPage.tsx';
 
 function ScrollToTop() {
   const { pathname } = useLocation();
@@ -57,22 +59,31 @@ function NotFoundPage() {
   );
 }
 
+function RequireAuth({ children }: { children: React.ReactElement }) {
+  const { user } = useTelemetry();
+  if (!user) {
+    return <Navigate to="/login" replace />;
+  }
+  return children;
+}
+
 export function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
       <Routes>
-        <Route path="/" element={<LandingPage />} />
+        <Route path="/" element={<RequireAuth><LandingPage /></RequireAuth>} />
         <Route path="/login" element={<LoginPage />} />
-        <Route path="/dashboard" element={<DashboardPage />} />
-        <Route path="/analytics" element={<AnalyticsPage />} />
-        <Route path="/wells" element={<WellsPage />} />
-        <Route path="/equipment" element={<EquipmentPage />} />
-        <Route path="/alarms" element={<AlarmsPage />} />
-        <Route path="/topology" element={<TopologyPage />} />
-        <Route path="/reports" element={<ReportsPage />} />
-        <Route path="/settings" element={<SettingsPage />} />
-        <Route path="*" element={<NotFoundPage />} />
+        <Route path="/login-history" element={<LoginHistoryPage />} />
+        <Route path="/dashboard" element={<RequireAuth><DashboardPage /></RequireAuth>} />
+        <Route path="/analytics" element={<RequireAuth><AnalyticsPage /></RequireAuth>} />
+        <Route path="/wells" element={<RequireAuth><WellsPage /></RequireAuth>} />
+        <Route path="/equipment" element={<RequireAuth><EquipmentPage /></RequireAuth>} />
+        <Route path="/alarms" element={<RequireAuth><AlarmsPage /></RequireAuth>} />
+        <Route path="/topology" element={<RequireAuth><TopologyPage /></RequireAuth>} />
+        <Route path="/reports" element={<RequireAuth><ReportsPage /></RequireAuth>} />
+        <Route path="/settings" element={<RequireAuth><SettingsPage /></RequireAuth>} />
+        <Route path="*" element={<RequireAuth><NotFoundPage /></RequireAuth>} />
       </Routes>
     </BrowserRouter>
   );

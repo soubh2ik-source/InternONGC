@@ -5,10 +5,11 @@ import { ConsoleLayout } from '@/components/layout/AppShell.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { StatusBadge } from '@/components/ui/StatusBadge.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
+import { createWorkOrderDb } from '@db/supabaseDatabase.ts';
 import { formatPressure, formatTemp } from '@core/engine/analytics.ts';
 
 export function EquipmentPage() {
-  const { equipment, units, updateEquipmentStatus, selectedInstallation } = useTelemetry();
+  const { equipment, units, updateEquipmentStatus, selectedInstallation, user } = useTelemetry();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialId = searchParams.get('unit') ?? equipment[0]?.id ?? 'k201';
   const [selectedId, setSelectedId] = useState(initialId);
@@ -54,7 +55,9 @@ export function EquipmentPage() {
 
   const submitWorkOrder = (e: React.FormEvent) => {
     e.preventDefault();
-    setNotice(`Work order created for ${active.tag}: "${woNote || 'Preventive thermal & vibration inspection'}"`);
+    const noteText = woNote || 'Preventive thermal & vibration inspection';
+    void createWorkOrderDb(active.id, noteText, user?.name ?? 'S. Dutta');
+    setNotice(`Work order created for ${active.tag}: "${noteText}"`);
     setWoNote('');
     woDialogRef.current?.close();
   };

@@ -22,8 +22,26 @@ import type {
   WhatIfParams,
 } from '@core/types/monitoring.ts';
 
+import {
+  acknowledgeAlarmsDb,
+  adjustWellChokeDb,
+  createMaskedCredentialFingerprint,
+  fetchInitialTelemetrySnapshot,
+  isSupabaseConfigured,
+  logWellTestDb,
+  recordAuthLifecycleEvent,
+  submitHandoverDb,
+  subscribeToOperationsRealtime,
+  triggerFaultScenarioDb,
+  updateAlarmNoteOrClearDb,
+  updateEquipmentStatusDb,
+  updateThresholdsDb,
+  type LoginHistoryRecord,
+} from '@db/supabaseDatabase.ts';
+
 export interface AuthUser {
   employeeId: string;
+  email?: string;
   name: string;
   role: UserRole;
   shift: ShiftName;
@@ -31,13 +49,16 @@ export interface AuthUser {
 }
 
 interface TelemetryContextValue {
+  dbConnected: boolean;
+  authEvents: LoginHistoryRecord[];
   theme: ThemeMode;
   toggleTheme: () => void;
   setTheme: (mode: ThemeMode) => void;
   units: UnitPreferences;
   setUnits: (u: UnitPreferences) => void;
   user: AuthUser | null;
-  login: (user: AuthUser) => void;
+  login: (user: AuthUser, password?: string) => Promise<{ authNotice?: string; authError?: string }>;
+  signUp: (user: AuthUser, password: string) => Promise<{ authNotice?: string; authError?: string }>;
   logout: () => void;
   selectedInstallation: string;
   setSelectedInstallation: (inst: string) => void;
@@ -92,13 +113,24 @@ function nowIstString(): string {
 export function TelemetryProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>('obsidian');
   const [units, setUnits] = useState<UnitPreferences>({ pressure: 'bar', temp: 'C', flow: 'BOPD' });
-  const [user, setUser] = useState<AuthUser | null>({
-    employeeId: 'ONGC-104892',
-    name: 'S. Dutta',
-    role: 'Production Engineer',
-    shift: 'Shift B (14:00–22:00)',
-    assetScope: 'Mumbai Offshore & Mehsana',
-  });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authEvents, setAuthEvents] = useState<LoginHistoryRecord[]>([
+    {
+      id: 'init-session-104892',
+      auth_user_id: null,
+      email: 's.dutta@ongc.co.in',
+      employee_id: 'ONGC-104892',
+      operator_name: 'S. Dutta',
+      role: 'Production Engineer',
+      shift: 'Shift B (14:00–22:00)',
+      asset_scope: 'Mumbai Offshore & Mehsana',
+      credential_mask: '************ · verified',
+      auth_provider: 'EMPLOYEE_ID_SHIFT_SIGNIN',
+      event_type: 'SIGN_IN',
+      session_status: 'ACTIVE',
+      created_at: new Date().toISOString(),
+    },
+  ]);
   const [selectedInstallation, setSelectedInstallation] = useState<string>('All Assets');
   const [timeWindow, setTimeWindow] = useState<'15m' | '1H' | '24H' | '7D'>('24H');
   const [isLive, setIsLive] = useState(true);
@@ -108,7 +140,7 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
 
   const [wells, setWells] = useState<WellRecord[]>(INITIAL_WELLS);
   const [equipment, setEquipment] = useState<EquipmentUnit[]>(INITIAL_EQUIPMENT);
-  const [installations] = useState<InstallationTarget[]>(INITIAL_INSTALLATIONS);
+  const [installations, setInstallations] = useState<InstallationTarget[]>(INITIAL_INSTALLATIONS);
   const [telemetrySeries, setTelemetrySeries] = useState<TelemetryPoint[]>(INITIAL_TELEMETRY_SERIES);
   const [alarms, setAlarms] = useState<AlarmEvent[]>(INITIAL_ALARMS);
   const [handovers, setHandovers] = useState<ShiftHandoverNote[]>(INITIAL_HANDOVERS);
@@ -121,6 +153,32 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (!isSupabaseConfigured) return;
+
+    let active = true;
+    const syncSnapshot = async () => {
+      const snap = await fetchInitialTelemetrySnapshot();
+      if (!active || !snap) return;
+      if (snap.wells.length > 0) setWells(snap.wells);
+      if (snap.equipment.length > 0) setEquipment(snap.equipment);
+      if (snap.installations.length > 0) setInstallations(snap.installations);
+      if (snap.telemetrySeries.length > 0) setTelemetrySeries(snap.telemetrySeries);
+      if (snap.alarms.length > 0) setAlarms(snap.alarms);
+      if (snap.handovers.length > 0) setHandovers(snap.handovers);
+    };
+
+    void syncSnapshot();
+    const unsub = subscribeToOperationsRealtime(() => {
+      void syncSnapshot();
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   const setTheme = (mode: ThemeMode) => setThemeState(mode);
   const toggleTheme = () => setThemeState((t) => (t === 'obsidian' ? 'light' : 'obsidian'));
@@ -214,29 +272,33 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
     return last ? last.pressureBar : 138.4;
   }, [telemetrySeries]);
 
-  const acknowledgeAlarm = (id: number) =>
+  const acknowledgeAlarm = (id: number) => {
+    const ackBy = `${user?.name ?? 'Operator'} (${user?.role ?? 'Ops'})`;
     setAlarms((prev) =>
-      prev.map((a) =>
-        a.id === id ? { ...a, ack: true, ackBy: `${user?.name ?? 'Operator'} (${user?.role ?? 'Ops'})` } : a
-      )
+      prev.map((a) => (a.id === id ? { ...a, ack: true, ackBy } : a))
     );
+    void acknowledgeAlarmsDb([id], ackBy);
+  };
 
-  const acknowledgeAllAlarms = (ids: number[]) =>
+  const acknowledgeAllAlarms = (ids: number[]) => {
+    const ackBy = `${user?.name ?? 'Operator'} (${user?.role ?? 'Ops'})`;
     setAlarms((prev) =>
-      prev.map((a) =>
-        ids.includes(a.id)
-          ? { ...a, ack: true, ackBy: `${user?.name ?? 'Operator'} (${user?.role ?? 'Ops'})` }
-          : a
-      )
+      prev.map((a) => (ids.includes(a.id) ? { ...a, ack: true, ackBy } : a))
     );
+    void acknowledgeAlarmsDb(ids, ackBy);
+  };
 
-  const addAlarmNote = (id: number, note: string) =>
+  const addAlarmNote = (id: number, note: string) => {
     setAlarms((prev) => prev.map((a) => (a.id === id ? { ...a, operatorNote: note } : a)));
+    void updateAlarmNoteOrClearDb(id, note, false, user?.name ?? 'S. Dutta');
+  };
 
-  const clearAlarm = (id: number) =>
+  const clearAlarm = (id: number) => {
     setAlarms((prev) => prev.map((a) => (a.id === id ? { ...a, severity: 'NORMAL', ack: true } : a)));
+    void updateAlarmNoteOrClearDb(id, null, true, user?.name ?? 'S. Dutta');
+  };
 
-  const updateEquipmentStatus = (id: string, status: EquipmentUnit['status']) =>
+  const updateEquipmentStatus = (id: string, status: EquipmentUnit['status']) => {
     setEquipment((prev) =>
       prev.map((eq) =>
         eq.id === id
@@ -250,6 +312,8 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
           : eq
       )
     );
+    void updateEquipmentStatusDb(id, status, user?.name ?? 'S. Dutta');
+  };
 
   const updateEquipmentThresholds = (
     id: string,
@@ -257,12 +321,14 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
     tripTempC: number,
     highPBar: number,
     tripPBar: number
-  ) =>
+  ) => {
     setEquipment((prev) =>
       prev.map((eq) => (eq.id === id ? { ...eq, highTempC, tripTempC, highPBar, tripPBar } : eq))
     );
+    void updateThresholdsDb(id, highTempC, tripTempC, highPBar, tripPBar, user?.name ?? 'S. Dutta');
+  };
 
-  const adjustWellChoke = (id: string, chokePct: number) =>
+  const adjustWellChoke = (id: string, chokePct: number) => {
     setWells((prev) =>
       prev.map((w) => {
         if (w.id !== id) return w;
@@ -276,15 +342,21 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
         };
       })
     );
+    void adjustWellChokeDb(id, chokePct, user?.name ?? 'S. Dutta');
+  };
 
-  const logWellTest = (id: string, oilBopd: number, waterBwpd: number, gasMmscfd: number) =>
+  const logWellTest = (id: string, oilBopd: number, waterBwpd: number, gasMmscfd: number) => {
     setWells((prev) => prev.map((w) => (w.id === id ? { ...w, oilBopd, waterBwpd, gasMmscfd } : w)));
+    void logWellTestDb(id, oilBopd, waterBwpd, gasMmscfd, user?.name ?? 'S. Dutta');
+  };
 
-  const addHandoverNote = (entry: Omit<ShiftHandoverNote, 'id' | 'timestampIst'>) =>
+  const addHandoverNote = (entry: Omit<ShiftHandoverNote, 'id' | 'timestampIst'>) => {
     setHandovers((prev) => [
       { ...entry, id: `ho-${Date.now()}`, timestampIst: `${nowIstString().slice(0, 5)} IST` },
       ...prev,
     ]);
+    void submitHandoverDb(entry);
+  };
 
   const injectPressureSpike = () => {
     const t = nowIstString();
@@ -311,6 +383,7 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
       },
       ...prev,
     ]);
+    void triggerFaultScenarioDb('PRESSURE_SPIKE', user?.name ?? 'S. Dutta');
   };
 
   const injectCompressorOverheat = () => {
@@ -336,6 +409,7 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
       },
       ...prev,
     ]);
+    void triggerFaultScenarioDb('COMPRESSOR_OVERHEAT', user?.name ?? 'S. Dutta');
   };
 
   const injectWellShutIn = () => {
@@ -357,6 +431,7 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
       },
       ...prev,
     ]);
+    void triggerFaultScenarioDb('WELL_SHUT_IN', user?.name ?? 'S. Dutta');
   };
 
   const restoreNominal = () => {
@@ -365,19 +440,95 @@ export function TelemetryProvider({ children }: { children: React.ReactNode }) {
     setTelemetrySeries(INITIAL_TELEMETRY_SERIES);
     setAlarms(INITIAL_ALARMS);
     setLastUpdated(nowIstString());
+    void triggerFaultScenarioDb('RESTORE_NOMINAL', user?.name ?? 'S. Dutta');
+  };
+
+  const login = async (nextUser: AuthUser, password?: string) => {
+    setUser(nextUser);
+    const optimisticMask = await createMaskedCredentialFingerprint(password ?? '');
+    const optimisticId = `local-${Date.now()}`;
+    setAuthEvents((prev) => [
+      {
+        id: optimisticId,
+        auth_user_id: null,
+        email: nextUser.email ?? null,
+        employee_id: nextUser.employeeId,
+        operator_name: nextUser.name,
+        role: nextUser.role,
+        shift: nextUser.shift,
+        asset_scope: nextUser.assetScope,
+        credential_mask: optimisticMask,
+        auth_provider: nextUser.email?.includes('@')
+          ? 'SUPABASE_AUTH_PASSWORD'
+          : 'EMPLOYEE_ID_SHIFT_SIGNIN',
+        event_type: 'SIGN_IN',
+        session_status: 'ACTIVE',
+        created_at: new Date().toISOString(),
+      },
+      ...prev,
+    ]);
+
+    const res = await recordAuthLifecycleEvent({
+      eventType: 'SIGN_IN',
+      email: nextUser.email,
+      employeeId: nextUser.employeeId,
+      operatorName: nextUser.name,
+      role: nextUser.role,
+      shift: nextUser.shift,
+      assetScope: nextUser.assetScope,
+      password,
+    });
+    setAuthEvents((prev) => [res.record, ...prev.filter((r) => r.id !== optimisticId && r.id !== res.record.id)]);
+    return { authNotice: res.authNotice, authError: res.authError };
+  };
+
+  const signUp = async (nextUser: AuthUser, password: string) => {
+    setUser(nextUser);
+    const res = await recordAuthLifecycleEvent({
+      eventType: 'SIGN_UP',
+      email: nextUser.email,
+      employeeId: nextUser.employeeId,
+      operatorName: nextUser.name,
+      role: nextUser.role,
+      shift: nextUser.shift,
+      assetScope: nextUser.assetScope,
+      password,
+    });
+    setAuthEvents((prev) => [res.record, ...prev.filter((r) => r.id !== res.record.id)]);
+    return { authNotice: res.authNotice, authError: res.authError };
+  };
+
+  const logout = () => {
+    const current = user;
+    setUser(null);
+    if (!current) return;
+    void recordAuthLifecycleEvent({
+      eventType: 'LOG_OUT',
+      email: current.email,
+      employeeId: current.employeeId,
+      operatorName: current.name,
+      role: current.role,
+      shift: current.shift,
+      assetScope: current.assetScope,
+    }).then((res) => {
+      setAuthEvents((prev) => [res.record, ...prev.filter((r) => r.id !== res.record.id)]);
+    });
   };
 
   return (
     <TelemetryContext.Provider
       value={{
+        dbConnected: isSupabaseConfigured,
+        authEvents,
         theme,
         toggleTheme,
         setTheme,
         units,
         setUnits,
         user,
-        login: setUser,
-        logout: () => setUser(null),
+        login,
+        signUp,
+        logout,
         selectedInstallation,
         setSelectedInstallation,
         timeWindow,
