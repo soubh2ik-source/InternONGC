@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Activity,
@@ -12,12 +12,43 @@ import {
   Search,
   Settings,
   Sun,
+  User,
   X,
 } from 'lucide-react';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
 import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import { FooterPumpCanvas } from '@/components/effects/FooterPumpCanvas.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
+
+const OPERATOR_PROFILE_STORE_KEY = 'ongc-operator-profiles:v2';
+const OPERATOR_PROFILE_UPDATED_EVENT = 'ongc-operator-profile-updated';
+
+interface StoredProfilePhotoEntry {
+  employeeId?: string;
+  email?: string;
+  photoUrl?: string | null;
+}
+
+function readStoredOperatorPhoto(employeeId: string, email?: string): string | null {
+  try {
+    const raw = localStorage.getItem(OPERATOR_PROFILE_STORE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, StoredProfilePhotoEntry>;
+    if (!map || typeof map !== 'object') return null;
+
+    const cleanId = employeeId.trim().toUpperCase();
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    const byId = cleanId ? map[`id:${cleanId}`] ?? null : null;
+    const byEmail = cleanEmail ? map[`email:${cleanEmail}`] ?? null : null;
+
+    if (byId && byEmail && byId.employeeId && byEmail.employeeId && byId.employeeId !== byEmail.employeeId) {
+      return null;
+    }
+    return byEmail?.photoUrl ?? byId?.photoUrl ?? null;
+  } catch {
+    return null;
+  }
+}
 
 const PRIMARY_NAV = [
   { to: '/', label: 'Home' },
@@ -35,8 +66,29 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [operatorPhotoUrl, setOperatorPhotoUrl] = useState<string | null>(() =>
+    user ? readStoredOperatorPhoto(user.employeeId, user.email) : null
+  );
+  const [photoLoadFailed, setPhotoLoadFailed] = useState(false);
   const navigate = useNavigate();
   const isDarkHeader = transparent && theme === 'obsidian';
+
+  useEffect(() => {
+    const syncPhoto = () => {
+      setPhotoLoadFailed(false);
+      setOperatorPhotoUrl(user ? readStoredOperatorPhoto(user.employeeId, user.email) : null);
+    };
+    syncPhoto();
+    if (!user) return undefined;
+    window.addEventListener(OPERATOR_PROFILE_UPDATED_EVENT, syncPhoto);
+    window.addEventListener('storage', syncPhoto);
+    return () => {
+      window.removeEventListener(OPERATOR_PROFILE_UPDATED_EVENT, syncPhoto);
+      window.removeEventListener('storage', syncPhoto);
+    };
+  }, [user]);
+
+  const showOperatorPhoto = Boolean(operatorPhotoUrl && !photoLoadFailed);
 
   const activeAlerts = alarms.filter((a) => !a.ack && a.severity !== 'NORMAL').length;
 
@@ -60,13 +112,13 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
           : 'bg-[var(--ongc-bg)]/95 backdrop-blur-md border-b border-[var(--ongc-border)]'
       }`}
     >
-      <div className="max-w-[1320px] mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
-        <Link to="/" className="focus-visible:outline-2 focus-visible:outline-[var(--ongc-coral)] rounded-sm">
+      <div className="w-full px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <Link to="/" className="shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--ongc-coral)] rounded-sm">
           <OngcLogo inverse={isDarkHeader} />
         </Link>
 
         {/* Center Horizontal Nav (exact visual structure from reference) */}
-        <nav aria-label="Primary" className="hidden lg:flex items-center gap-6 text-sm">
+        <nav aria-label="Primary" className="hidden lg:flex items-center gap-4 xl:gap-5 2xl:gap-6 text-sm">
           {PRIMARY_NAV.map((item) => (
             <NavLink
               key={item.to}
@@ -141,32 +193,11 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
             <Settings className="w-4 h-4" aria-hidden="true" />
           </Link>
 
-          <Link
-            to={user ? '/login' : '/login'}
-            className="hidden sm:inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium border transition-colors"
-            style={
-              isDarkHeader
-                ? {
-                    borderColor: 'rgba(247, 243, 242, 0.34)',
-                    color: '#F7F3F2',
-                    backgroundColor: 'rgba(28, 18, 20, 0.88)',
-                  }
-                : {
-                    borderColor: 'var(--ongc-border-strong)',
-                    color: 'var(--ongc-ink)',
-                    backgroundColor: 'var(--ongc-card)',
-                  }
-            }
-          >
-            <span>{user ? `${user.name} · ${user.role.split(' ')[0]}` : 'Operator Portal'}</span>
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </Link>
-
           {activeAlerts > 0 && (
             <Link
               to="/alarms"
               aria-label={`${activeAlerts} unacknowledged active alarms`}
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono border"
+              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono border shrink-0"
               style={
                 isDarkHeader
                   ? {
@@ -183,6 +214,97 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
             >
               <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
               {activeAlerts}
+            </Link>
+          )}
+
+          {user ? (
+            <Link
+              to="/login"
+              aria-label={`Operator profile: ${user.name}, ${user.employeeId}`}
+              title={`${user.name} · ${user.role} (${user.employeeId})`}
+              className={`hidden sm:inline-flex items-center gap-3 h-[44px] pl-3.5 pr-3.5 py-[3px] rounded-[10px] border shrink-0 transition-colors ${
+                isDarkHeader
+                  ? 'border-[rgba(247,243,242,0.22)] bg-[rgba(22,14,16,0.92)] text-[#FFFFFF] hover:border-[rgba(247,243,242,0.42)]'
+                  : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)]'
+              }`}
+            >
+              <span className="hidden xl:flex flex-col items-end justify-center leading-none min-w-0">
+                <span className="font-sans text-[13px] font-semibold tracking-[-0.01em] max-w-[144px] truncate whitespace-nowrap">
+                  {user.name}
+                </span>
+                <span
+                  className={`font-sans text-[10.5px] font-medium mt-[4px] whitespace-nowrap ${
+                    isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
+                  }`}
+                >
+                  {user.role}
+                </span>
+              </span>
+
+              <span
+                aria-hidden="true"
+                className={`hidden xl:block h-6 w-px shrink-0 ${
+                  isDarkHeader ? 'bg-[rgba(247,243,242,0.18)]' : 'bg-[var(--ongc-border)]'
+                }`}
+              />
+
+              <span
+                className={`w-[36px] h-[36px] rounded-[7px] overflow-hidden border shrink-0 flex items-center justify-center ${
+                  isDarkHeader
+                    ? 'border-[rgba(247,243,242,0.24)] bg-[rgba(247,243,242,0.06)]'
+                    : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)]'
+                }`}
+              >
+                {showOperatorPhoto ? (
+                  <img
+                    src={operatorPhotoUrl!}
+                    alt={`${user.name} operator portrait`}
+                    onError={() => setPhotoLoadFailed(true)}
+                    className="w-full h-full object-cover object-top"
+                  />
+                ) : (
+                  <User
+                    className={`w-4 h-4 ${
+                      isDarkHeader ? 'text-[#D6CBC8]' : 'text-[var(--ongc-muted)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                )}
+              </span>
+
+              <span className="flex flex-col items-start justify-center leading-none">
+                <span
+                  className={`font-sans text-[10.5px] font-medium tracking-[0.01em] whitespace-nowrap ${
+                    isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
+                  }`}
+                >
+                  Employee ID
+                </span>
+                <span className="font-sans text-[13px] font-semibold tracking-[0.01em] tabular-nums whitespace-nowrap mt-[4px]">
+                  {user.employeeId}
+                </span>
+              </span>
+            </Link>
+          ) : (
+            <Link
+              to="/login"
+              className="hidden sm:inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-xs font-medium border shrink-0 transition-colors"
+              style={
+                isDarkHeader
+                  ? {
+                      borderColor: 'rgba(247, 243, 242, 0.34)',
+                      color: '#F7F3F2',
+                      backgroundColor: 'rgba(28, 18, 20, 0.88)',
+                    }
+                  : {
+                      borderColor: 'var(--ongc-border-strong)',
+                      color: 'var(--ongc-ink)',
+                      backgroundColor: 'var(--ongc-card)',
+                    }
+              }
+            >
+              <span>Operator Portal</span>
+              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
             </Link>
           )}
 
@@ -283,9 +405,33 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
             <Link
               to="/login"
               onClick={() => setMobileMenuOpen(false)}
-              className="text-xs font-medium px-3 py-1.5 rounded-full border border-[var(--ongc-border-strong)]"
+              className={
+                user
+                  ? 'inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-[9px] border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)]/70'
+                  : 'text-xs font-medium px-3 py-1.5 rounded-full border border-[var(--ongc-border-strong)]'
+              }
             >
-              {user ? user.name : 'Operator Sign In'}
+              {user ? (
+                <>
+                  <span className="w-7 h-7 rounded-[6px] overflow-hidden border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] flex items-center justify-center shrink-0">
+                    {showOperatorPhoto ? (
+                      <img
+                        src={operatorPhotoUrl!}
+                        alt={`${user.name} operator portrait`}
+                        onError={() => setPhotoLoadFailed(true)}
+                        className="w-full h-full object-cover object-top"
+                      />
+                    ) : (
+                      <User className="w-3.5 h-3.5 text-[var(--ongc-muted)]" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="font-sans text-[12px] font-semibold tabular-nums whitespace-nowrap">
+                    {user.employeeId}
+                  </span>
+                </>
+              ) : (
+                'Operator Sign In'
+              )}
             </Link>
           </div>
         </nav>

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
+import { preloadHeroImages } from '@/components/effects/HeroWaterSurface.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
@@ -161,6 +162,7 @@ function saveStoredProfile(profile: StoredOperatorProfile): void {
     if (cleanId) map[`id:${cleanId}`] = cleanRecord;
     if (cleanEmail) map[`email:${cleanEmail}`] = cleanRecord;
     localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+    window.dispatchEvent(new Event('ongc-operator-profile-updated'));
   } catch {
     // Ignore storage quota exceptions silently without disrupting auth
   }
@@ -178,6 +180,7 @@ function clearStoredProfilePhoto(employeeId: string, email?: string): void {
       map[`email:${cleanEmail}`] = { ...map[`email:${cleanEmail}`], photoUrl: null, updatedAt: new Date().toISOString() };
     }
     localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+    window.dispatchEvent(new Event('ongc-operator-profile-updated'));
   } catch {
     // Ignore storage errors cleanly
   }
@@ -361,6 +364,11 @@ export function LoginPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resetDialogRef = useRef<HTMLDialogElement>(null);
   const accessDialogRef = useRef<HTMLDialogElement>(null);
+
+  // Preload & decode Landing hero images while on /login so post-sign-in transition has zero lag
+  useEffect(() => {
+    void preloadHeroImages();
+  }, []);
 
   // Sync displayed photo strictly to whichever account matches entered Employee ID / Email (and Password when required)
   useEffect(() => {
