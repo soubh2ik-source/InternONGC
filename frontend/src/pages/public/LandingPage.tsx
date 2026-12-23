@@ -15,7 +15,13 @@ import {
 import { Eyebrow, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import GradientText from '@/components/effects/GradientText.tsx';
 import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
-import { HeroWaterSurface } from '@/components/effects/HeroWaterSurface.tsx';
+import {
+  HERO_IMAGE_SRCS,
+  HeroWaterSurface,
+  isHeroImageReady,
+  preloadHeroImage,
+  preloadHeroImages,
+} from '@/components/effects/HeroWaterSurface.tsx';
 import { PlatformConvergenceStrip, RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
 import { LATEST_FIELD_UPDATES } from '@core/data/ongcSeed.ts';
@@ -25,11 +31,45 @@ import { formatFlow } from '@core/engine/analytics.ts';
 export function LandingPage() {
   const { totalOilBopd, analytics, units, theme } = useTelemetry();
   const isObsidian = theme === 'obsidian';
+  const activeHeroSrc = isObsidian ? HERO_IMAGE_SRCS[0] : HERO_IMAGE_SRCS[1];
+  const [heroMediaReady, setHeroMediaReady] = useState<boolean>(() => isHeroImageReady(activeHeroSrc));
+  const [waterFxReady, setWaterFxReady] = useState(false);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [heroReplayTick, setHeroReplayTick] = useState(0);
   const heroScrollRef = useRef<HTMLDivElement>(null);
   const heroCopyRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (isHeroImageReady(activeHeroSrc)) {
+      setHeroMediaReady(true);
+    } else {
+      const safetyTimer = window.setTimeout(() => {
+        if (active) setHeroMediaReady(true);
+      }, 1000);
+      void preloadHeroImage(activeHeroSrc, true).then(() => {
+        window.clearTimeout(safetyTimer);
+        if (active) setHeroMediaReady(true);
+      });
+      void preloadHeroImages();
+      return () => {
+        active = false;
+        window.clearTimeout(safetyTimer);
+      };
+    }
+    void preloadHeroImages();
+    return () => {
+      active = false;
+    };
+  }, [activeHeroSrc]);
+
+  useEffect(() => {
+    if (!heroMediaReady || waterFxReady) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const timer = window.setTimeout(() => setWaterFxReady(true), 1250);
+    return () => window.clearTimeout(timer);
+  }, [heroMediaReady, waterFxReady]);
 
   useEffect(() => {
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -125,9 +165,13 @@ export function LandingPage() {
             >
               <div
                 className="absolute inset-0 ongc-hero-backdrop"
+                onAnimationEnd={(e) => {
+                  if (e.target === e.currentTarget) setWaterFxReady(true);
+                }}
                 style={{
                   animationName: `ongcHeroBackdrop${heroAnimSuffix}`,
                   animationDuration: '1200ms',
+                  animationPlayState: heroMediaReady ? 'running' : 'paused',
                 }}
               >
                 {/* Night / Sunset Offshore Layer */}
@@ -143,9 +187,21 @@ export function LandingPage() {
                     <img
                       src="/images/hero-platform.jpg"
                       alt=""
+                      width={1344}
+                      height={756}
+                      loading="eager"
+                      decoding="sync"
+                      fetchPriority={isObsidian ? 'high' : 'low'}
+                      onLoad={() => {
+                        if (isObsidian) setHeroMediaReady(true);
+                      }}
                       className="w-full h-full object-cover object-right"
                     />
-                    <HeroWaterSurface src="/images/hero-platform.jpg" tone="obsidian" active={isObsidian} />
+                    <HeroWaterSurface
+                      src="/images/hero-platform.jpg"
+                      tone="obsidian"
+                      active={isObsidian && waterFxReady}
+                    />
                   </div>
                   <div
                     className="absolute inset-0"
@@ -165,13 +221,21 @@ export function LandingPage() {
                   <img
                     src="/images/hero-platform-day.jpg"
                     alt=""
+                    width={1344}
+                    height={756}
+                    loading="eager"
+                    decoding="sync"
+                    fetchPriority={!isObsidian ? 'high' : 'low'}
+                    onLoad={() => {
+                      if (!isObsidian) setHeroMediaReady(true);
+                    }}
                     className="w-full h-full object-cover object-right"
                   />
                   <HeroWaterSurface
                     src="/images/hero-platform-day.jpg"
                     waterlineRatio={0.730}
                     tone="light"
-                    active={!isObsidian}
+                    active={!isObsidian && waterFxReady}
                   />
                   <div
                     className="absolute inset-0"
@@ -191,6 +255,7 @@ export function LandingPage() {
                   animationName: `ongcHeroVeil${heroAnimSuffix}`,
                   animationDuration: '1150ms',
                   animationDelay: '60ms',
+                  animationPlayState: heroMediaReady ? 'running' : 'paused',
                 }}
               />
             </div>
