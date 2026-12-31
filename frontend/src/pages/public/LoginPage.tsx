@@ -18,12 +18,16 @@ import {
 } from 'lucide-react';
 import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
+import { emitAuthMorphToast } from '@/components/effects/AuthMorphToast.tsx';
 import { preloadHeroImages } from '@/components/effects/HeroWaterSurface.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
 import {
+  fetchUserPresentRoster,
+  isSupabaseConfigured,
   requestAssetAccessDb,
+  subscribeToUserPresent,
   validateOperatorIdentityUniqueness,
 } from '@db/supabaseDatabase.ts';
 import type { ShiftName, UserRole } from '@core/types/monitoring.ts';
@@ -52,12 +56,16 @@ interface StoredOperatorProfile {
   updatedAt: string;
 }
 
-const PRESET_PROFILES: Array<{
+interface PresetProfile {
   role: UserRole;
   employeeId: string;
   name: string;
   email: string;
-}> = [
+  shift?: ShiftName;
+  assetScope?: string;
+}
+
+const PRESET_PROFILES: PresetProfile[] = [
     {
       role: 'Operator',
       employeeId: 'ONGC-208114',
@@ -186,6 +194,57 @@ function clearStoredProfilePhoto(employeeId: string, email?: string): void {
   }
 }
 
+function removeStoredProfile(employeeId: string, email?: string): void {
+  try {
+    const map = readProfileMap();
+    const cleanId = employeeId.trim().toUpperCase();
+    const cleanEmail = (email ?? '').trim().toLowerCase();
+    let changed = false;
+    if (cleanId && map[`id:${cleanId}`]) {
+      const linkedEmail = (map[`id:${cleanId}`].email ?? '').trim().toLowerCase();
+      delete map[`id:${cleanId}`];
+      changed = true;
+      if (linkedEmail && map[`email:${linkedEmail}`]) {
+        delete map[`email:${linkedEmail}`];
+      }
+    }
+    if (cleanEmail && map[`email:${cleanEmail}`]) {
+      const linkedId = (map[`email:${cleanEmail}`].employeeId ?? '').trim().toUpperCase();
+      delete map[`email:${cleanEmail}`];
+      changed = true;
+      if (linkedId && map[`id:${linkedId}`]) {
+        delete map[`id:${linkedId}`];
+      }
+    }
+    if (changed) {
+      localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+      window.dispatchEvent(new Event('ongc-operator-profile-updated'));
+    }
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
+function pruneLocalProfilesNotInRoster(presentIds: Set<string>): void {
+  try {
+    const map = readProfileMap();
+    let changed = false;
+    for (const [key, entry] of Object.entries(map)) {
+      const entryId = (entry?.employeeId ?? '').trim().toUpperCase();
+      if (!entryId || !presentIds.has(entryId)) {
+        delete map[key];
+        changed = true;
+      }
+    }
+    if (changed) {
+      localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
+      window.dispatchEvent(new Event('ongc-operator-profile-updated'));
+    }
+  } catch {
+    // Ignore storage errors cleanly
+  }
+}
+
 function resizePhotoToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -213,15 +272,6 @@ function resizePhotoToDataUrl(file: File): Promise<string> {
     };
     reader.readAsDataURL(file);
   });
-}
-
-function deriveEmployeeIdFromEmail(emailInput: string): string {
-  const prefix = emailInput
-    .split('@')[0]
-    ?.replace(/[^a-z0-9]/gi, '')
-    .slice(0, 8)
-    .toUpperCase();
-  return prefix ? `ONGC-${prefix}` : 'ONGC-OP01';
 }
 
 interface OperatorPhotoFrameProps {
@@ -355,6 +405,9 @@ export function LoginPage() {
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
   const [heroReplayTick, setHeroReplayTick] = useState(0);
   const [autofillShield, setAutofillShield] = useState(true);
+  const [rosterPresets, setRosterPresets] = useState<PresetProfile[]>(() =>
+    isSupabaseConfigured ? [] : PRESET_PROFILES
+  );
 
   const unlockAutofillField = (e: React.SyntheticEvent<HTMLInputElement>) => {
     e.currentTarget.readOnly = false;
@@ -364,6 +417,52 @@ export function LoginPage() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resetDialogRef = useRef<HTMLDialogElement>(null);
   const accessDialogRef = useRef<HTMLDialogElement>(null);
+  const submittingRef = useRef(false);
+  const rosterSyncedRef = useRef(false);
+
+  // Sync Quick Operator Presets & local cache live with Supabase public.user_present
+  useEffect(() => {
+    if (!isSupabaseConfigured) return undefined;
+    let active = true;
+
+    const syncRoster = async () => {
+      const res = await fetchUserPresentRoster();
+      if (!active) return;
+      if (res.migrationNeeded || res.error) {
+        if (!rosterSyncedRef.current) setRosterPresets(PRESET_PROFILES);
+        return;
+      }
+
+      const presentIds = new Set(res.records.map((r) => r.employee_id.trim().toUpperCase()));
+      if (!submittingRef.current) {
+        pruneLocalProfilesNotInRoster(presentIds);
+      }
+
+      const activePresets: PresetProfile[] = res.records
+        .filter((r) => r.employment_status === 'ACTIVE')
+        .map((r) => ({
+          role: r.role,
+          employeeId: r.employee_id,
+          name: r.full_name,
+          email: r.email ?? '',
+          shift: r.shift,
+          assetScope: r.asset_scope,
+        }));
+
+      setRosterPresets(activePresets);
+      rosterSyncedRef.current = true;
+    };
+
+    void syncRoster();
+    const unsub = subscribeToUserPresent(() => {
+      void syncRoster();
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   // Preload & decode Landing hero images while on /login so post-sign-in transition has zero lag
   useEffect(() => {
@@ -390,7 +489,9 @@ export function LoginPage() {
       const cleanEmail =
         portalView === 'VERIFIED' || (portalView === 'WELCOME' && user)
           ? (user?.email ?? email).trim().toLowerCase()
-          : email.trim().toLowerCase();
+          : portalView === 'SIGN_IN'
+            ? ''
+            : email.trim().toLowerCase();
       const cleanName = normalizeName(fullName);
 
       if (!cleanId && !cleanEmail) {
@@ -425,7 +526,8 @@ export function LoginPage() {
         return;
       }
 
-      if (!cleanId || !cleanEmail || !cleanName || !password.trim()) {
+      const requireEmailMatch = portalView !== 'SIGN_IN';
+      if (!cleanId || (requireEmailMatch && !cleanEmail) || !cleanName || !password.trim()) {
         if (!cancelled) setPhotoUrl(null);
         return;
       }
@@ -441,10 +543,11 @@ export function LoginPage() {
 
       const storedNameNorm = normalizeName(matchedProfile.name);
       const nameMatches = storedNameNorm === 'operator' || storedNameNorm === cleanName;
-      const allCoreIdentifiersMatch =
-        matchedProfile.employeeId === cleanId &&
-        Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
-        credVerified;
+      const allCoreIdentifiersMatch = requireEmailMatch
+        ? matchedProfile.employeeId === cleanId &&
+          Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
+          credVerified
+        : false;
 
       if (credVerified && (nameMatches || allCoreIdentifiersMatch)) {
         setPhotoUrl(matchedProfile.photoUrl);
@@ -581,12 +684,14 @@ export function LoginPage() {
     setHeroReplayTick((t) => t + 1);
   };
 
-  const quickFillRole = (preset: (typeof PRESET_PROFILES)[number]) => {
+  const quickFillRole = (preset: PresetProfile) => {
     const existing = findStoredProfile(preset.employeeId, preset.email);
     setPhotoDirty(false);
-    setRole(existing?.role ?? preset.role);
+    setRole(preset.role ?? existing?.role ?? 'Operator');
+    if (preset.shift) setShift(preset.shift);
+    if (preset.assetScope) setAssetScope(preset.assetScope);
     setEmployeeId(preset.employeeId);
-    setFullName(existing?.name ?? preset.name);
+    setFullName(preset.name || existing?.name || '');
     setEmail(preset.email);
     setPassword('');
     setPhotoUrl(null);
@@ -596,20 +701,18 @@ export function LoginPage() {
 
   const handleSignInSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if ((!employeeId.trim() && !email.trim()) || !password.trim()) {
-      setErrorMsg('Please enter your Email ID, Employee ID, Operator Name, and password.');
+    if (!fullName.trim() || !employeeId.trim() || !password.trim()) {
+      setErrorMsg('Please enter your Operator Name, Employee ID, and password.');
       return;
     }
 
     setErrorMsg('');
     setSubmitting(true);
+    submittingRef.current = true;
 
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanId = employeeId.trim()
-      ? employeeId.trim().toUpperCase()
-      : deriveEmployeeIdFromEmail(cleanEmail);
+    const cleanId = employeeId.trim().toUpperCase();
     const localById = findStoredProfileById(cleanId);
-    const localByEmail = findStoredProfileByEmail(cleanEmail);
+    const cleanEmail = (localById?.email ?? '').trim().toLowerCase();
     const enteredHash = await hashOperatorSecret(password);
     const cleanNameInput = fullName.trim();
 
@@ -619,29 +722,39 @@ export function LoginPage() {
       email: cleanEmail,
       operatorName: cleanNameInput,
       localById,
-      localByEmail,
       enteredCredHash: enteredHash,
     });
 
     if (!uniqueness.valid) {
+      submittingRef.current = false;
       setSubmitting(false);
       if (!photoDirty) setPhotoUrl(null);
       setErrorMsg(uniqueness.error ?? 'Employee ID is invalid or belongs to another operator.');
       return;
     }
 
-    const matchedProfile = mergeMatchedProfiles(localById, localByEmail);
-    const cleanName = cleanNameInput || matchedProfile?.name || 'Operator';
-    const finalId = matchedProfile?.employeeId ?? cleanId;
-    const finalEmail = cleanEmail || matchedProfile?.email;
-    const nextRole = matchedProfile?.role ?? role;
-    const nextShift = matchedProfile?.shift ?? shift;
-    const nextScope = matchedProfile?.assetScope ?? assetScope;
+    // If this account was deleted from Supabase user_present, clear stale local cache & treat as fresh
+    if (uniqueness.deletedFromSupabase) {
+      removeStoredProfile(cleanId, cleanEmail);
+    }
+
+    const matchedProfile = uniqueness.deletedFromSupabase ? null : localById;
+    const authProfile = uniqueness.authoritativeProfile;
+    const cleanName = authProfile?.name || cleanNameInput || matchedProfile?.name || 'Operator';
+    const finalId = authProfile?.employeeId ?? matchedProfile?.employeeId ?? cleanId;
+    const finalEmail =
+      authProfile?.email || uniqueness.matchedEmail || matchedProfile?.email || undefined;
+    const nextRole = authProfile?.role ?? matchedProfile?.role ?? role;
+    const nextShift = authProfile?.shift ?? matchedProfile?.shift ?? shift;
+    const nextScope = authProfile?.assetScope ?? matchedProfile?.assetScope ?? assetScope;
     const effectivePhoto = photoDirty ? photoUrl : (matchedProfile?.photoUrl ?? null);
 
     setEmployeeId(finalId);
     setFullName(cleanName);
     if (finalEmail) setEmail(finalEmail);
+    setRole(nextRole);
+    setShift(nextShift);
+    setAssetScope(nextScope);
     setPhotoUrl(effectivePhoto);
     setPhotoDirty(false);
 
@@ -669,6 +782,7 @@ export function LoginPage() {
       },
       password
     );
+    submittingRef.current = false;
     setSubmitting(false);
 
     if (res.authError) {
@@ -676,6 +790,13 @@ export function LoginPage() {
     } else {
       setNoticeMsg(res.authNotice ?? `Authenticated ${cleanName} (${finalId}).`);
     }
+    emitAuthMorphToast({
+      flow: 'SIGN_IN',
+      name: cleanName,
+      employeeId: finalId,
+      shift: nextShift,
+      photoUrl: effectivePhoto,
+    });
     navigate('/', { replace: true });
   };
 
@@ -692,6 +813,7 @@ export function LoginPage() {
 
     setErrorMsg('');
     setSubmitting(true);
+    submittingRef.current = true;
     const cleanId = employeeId.trim().toUpperCase();
     const cleanEmail = email.trim().toLowerCase();
     const cleanName = fullName.trim();
@@ -710,12 +832,19 @@ export function LoginPage() {
     });
 
     if (!uniqueness.valid) {
+      submittingRef.current = false;
       setSubmitting(false);
       setErrorMsg(uniqueness.error ?? 'Employee ID already exists for another operator.');
       return;
     }
 
-    const existing = mergeMatchedProfiles(localById, localByEmail);
+    if (uniqueness.deletedFromSupabase) {
+      removeStoredProfile(cleanId, cleanEmail);
+    }
+
+    const existing = uniqueness.deletedFromSupabase
+      ? null
+      : mergeMatchedProfiles(localById, localByEmail);
     const effectivePhoto = photoDirty ? photoUrl : (existing?.photoUrl ?? null);
 
     saveStoredProfile({
@@ -743,6 +872,7 @@ export function LoginPage() {
       },
       password
     );
+    submittingRef.current = false;
     setSubmitting(false);
 
     if (res.authError) {
@@ -750,6 +880,14 @@ export function LoginPage() {
     } else {
       setNoticeMsg(res.authNotice ?? `Account registered & verified for ${cleanName} (${cleanId}).`);
     }
+    emitAuthMorphToast({
+      flow: 'SIGN_UP',
+      name: cleanName,
+      employeeId: cleanId,
+      shift,
+      email: cleanEmail,
+      photoUrl: effectivePhoto,
+    });
     navigate('/', { replace: true });
   };
 
@@ -868,7 +1006,7 @@ export function LoginPage() {
                 Quick Operator Presets
               </div>
               <div className="flex flex-wrap gap-2">
-                {PRESET_PROFILES.map((preset) => (
+                {rosterPresets.map((preset) => (
                   <button
                     key={preset.employeeId}
                     type="button"
@@ -1106,62 +1244,43 @@ export function LoginPage() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="signin-email" className="block text-xs font-medium">
-                        Email ID <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="signin-pass" className="block text-xs font-medium">
+                        Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
                       </label>
-                      <input
-                        id="signin-email"
-                        name="ongc_signin_email"
-                        type="email"
-                        autoComplete="off"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="e.g. s.dutta@ongc.co.in"
-                        className="w-full px-3.5 py-2.5 text-sm ongc-field"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => resetDialogRef.current?.showModal()}
+                        className="text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                      >
+                        Forgot Password?
+                      </button>
                     </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <label htmlFor="signin-pass" className="block text-xs font-medium">
-                          Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => resetDialogRef.current?.showModal()}
-                          className="text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
-                        >
-                          Forgot Password?
-                        </button>
-                      </div>
-                      <div className="relative">
-                        <input
-                          id="signin-pass"
-                          name="ongc_signin_secret"
-                          type={showPass ? 'text' : 'password'}
-                          autoComplete="new-password"
-                          readOnly={autofillShield}
-                          onFocus={() => setAutofillShield(false)}
-                          onPointerDown={() => setAutofillShield(false)}
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="Enter your password"
-                          className="w-full px-3.5 py-2.5 pr-11 text-sm ongc-field"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPass((v) => !v)}
-                          aria-pressed={showPass}
-                          aria-label={showPass ? 'Hide password' : 'Show password'}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
-                        >
-                          {showPass ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
-                        </button>
-                      </div>
+                    <div className="relative">
+                      <input
+                        id="signin-pass"
+                        name="ongc_signin_secret"
+                        type={showPass ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        readOnly={autofillShield}
+                        onFocus={() => setAutofillShield(false)}
+                        onPointerDown={() => setAutofillShield(false)}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="Enter your password"
+                        className="w-full px-3.5 py-2.5 pr-11 text-sm ongc-field"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPass((v) => !v)}
+                        aria-pressed={showPass}
+                        aria-label={showPass ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
+                      >
+                        {showPass ? <EyeOff className="w-4 h-4" aria-hidden="true" /> : <Eye className="w-4 h-4" aria-hidden="true" />}
+                      </button>
                     </div>
                   </div>
 

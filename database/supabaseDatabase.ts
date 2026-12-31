@@ -528,14 +528,29 @@ export interface IdentityValidationInput {
     enteredCredHash?: string;
 }
 
+export interface AuthoritativeOperatorProfile {
+    employeeId: string;
+    email?: string;
+    name: string;
+    role: UserRole;
+    shift: ShiftName;
+    assetScope: string;
+    employmentStatus?: EmploymentStatus;
+}
+
 export interface IdentityValidationResult {
     valid: boolean;
     error?: string;
+    matchedEmail?: string;
+    deletedFromSupabase?: boolean;
+    authoritativeProfile?: AuthoritativeOperatorProfile;
 }
 
 /**
- * Enforces strict 1-to-1 uniqueness between Employee ID, Email ID, and Operator Name
- * across both live Supabase operator_profiles and local browser profile storage.
+ * Enforces strict 1-to-1 uniqueness between Employee ID, Email ID, and Operator Name.
+ * When Supabase public.user_present is reachable, it is treated as the authoritative
+ * source of truth: any account deleted in Supabase is allowed to register/sign in fresh
+ * and signaled via deletedFromSupabase so stale localStorage entries are cleared.
  */
 export async function validateOperatorIdentityUniqueness(
     input: IdentityValidationInput
@@ -544,45 +559,119 @@ export async function validateOperatorIdentityUniqueness(
     const cleanEmail = (input.email ?? '').trim().toLowerCase();
     const cleanName = input.operatorName.trim();
 
-    let dbById: { employee_id: string; email: string | null; full_name: string } | null = null;
-    let dbByEmail: { employee_id: string; email: string | null; full_name: string } | null = null;
+    let dbById: AuthoritativeOperatorProfile | null = null;
+    let dbByEmail: AuthoritativeOperatorProfile | null = null;
+    let dbCheckedAuthoritatively = false;
 
     if (supabase) {
-        const [idRes, emailRes] = await Promise.all([
+        const [upIdRes, upEmailRes] = await Promise.all([
             cleanId
                 ? supabase
-                      .from('operator_profiles')
-                      .select('employee_id,email,full_name')
+                      .from('user_present')
+                      .select('employee_id,email,full_name,role,shift,asset_scope,employment_status')
                       .eq('employee_id', cleanId)
                       .maybeSingle()
                 : Promise.resolve({ data: null, error: null }),
             cleanEmail
                 ? supabase
-                      .from('operator_profiles')
-                      .select('employee_id,email,full_name')
+                      .from('user_present')
+                      .select('employee_id,email,full_name,role,shift,asset_scope,employment_status')
                       .ilike('email', cleanEmail)
                       .limit(1)
                 : Promise.resolve({ data: null, error: null }),
         ]);
 
-        if (!idRes.error && idRes.data) {
-            dbById = idRes.data as { employee_id: string; email: string | null; full_name: string };
-        }
-        if (!emailRes.error && Array.isArray(emailRes.data) && emailRes.data[0]) {
-            dbByEmail = emailRes.data[0] as { employee_id: string; email: string | null; full_name: string };
+        if (!upIdRes.error && !upEmailRes.error) {
+            dbCheckedAuthoritatively = true;
+            if (upIdRes.data) {
+                const row = upIdRes.data as Record<string, unknown>;
+                dbById = {
+                    employeeId: String(row.employee_id).toUpperCase(),
+                    email: row.email ? String(row.email).toLowerCase() : undefined,
+                    name: String(row.full_name),
+                    role: row.role as UserRole,
+                    shift: row.shift as ShiftName,
+                    assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+                    employmentStatus: row.employment_status as EmploymentStatus,
+                };
+            }
+            if (Array.isArray(upEmailRes.data) && upEmailRes.data[0]) {
+                const row = upEmailRes.data[0] as Record<string, unknown>;
+                dbByEmail = {
+                    employeeId: String(row.employee_id).toUpperCase(),
+                    email: row.email ? String(row.email).toLowerCase() : undefined,
+                    name: String(row.full_name),
+                    role: row.role as UserRole,
+                    shift: row.shift as ShiftName,
+                    assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+                    employmentStatus: row.employment_status as EmploymentStatus,
+                };
+            }
+        } else {
+            // Fallback to operator_profiles when user_present is not migrated yet
+            const [idRes, emailRes] = await Promise.all([
+                cleanId
+                    ? supabase
+                          .from('operator_profiles')
+                          .select('employee_id,email,full_name,role,shift,asset_scope')
+                          .eq('employee_id', cleanId)
+                          .maybeSingle()
+                    : Promise.resolve({ data: null, error: null }),
+                cleanEmail
+                    ? supabase
+                          .from('operator_profiles')
+                          .select('employee_id,email,full_name,role,shift,asset_scope')
+                          .ilike('email', cleanEmail)
+                          .limit(1)
+                    : Promise.resolve({ data: null, error: null }),
+            ]);
+
+            if (!idRes.error && !emailRes.error) {
+                dbCheckedAuthoritatively = true;
+            }
+            if (!idRes.error && idRes.data) {
+                const row = idRes.data as Record<string, unknown>;
+                dbById = {
+                    employeeId: String(row.employee_id).toUpperCase(),
+                    email: row.email ? String(row.email).toLowerCase() : undefined,
+                    name: String(row.full_name),
+                    role: row.role as UserRole,
+                    shift: row.shift as ShiftName,
+                    assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+                };
+            }
+            if (!emailRes.error && Array.isArray(emailRes.data) && emailRes.data[0]) {
+                const row = emailRes.data[0] as Record<string, unknown>;
+                dbByEmail = {
+                    employeeId: String(row.employee_id).toUpperCase(),
+                    email: row.email ? String(row.email).toLowerCase() : undefined,
+                    name: String(row.full_name),
+                    role: row.role as UserRole,
+                    shift: row.shift as ShiftName,
+                    assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+                };
+            }
         }
     }
 
-    const ownerByIdEmail = dbById?.email ?? input.localById?.email;
-    const ownerByIdName = dbById?.full_name ?? input.localById?.name;
-    const ownerByIdHash = input.localById?.credHash;
-    const hasOwnerById = Boolean(dbById || input.localById);
+    // When Supabase was queried cleanly and the row is absent, treat stale localStorage as deleted
+    const deletedById = Boolean(dbCheckedAuthoritatively && !dbById && input.localById);
+    const deletedByEmail = Boolean(dbCheckedAuthoritatively && !dbByEmail && input.localByEmail);
+    const deletedFromSupabase = deletedById || deletedByEmail;
+
+    const effectiveLocalById = dbCheckedAuthoritatively && !dbById ? null : input.localById;
+    const effectiveLocalByEmail = dbCheckedAuthoritatively && !dbByEmail ? null : input.localByEmail;
+
+    const ownerByIdEmail = dbById?.email ?? effectiveLocalById?.email;
+    const ownerByIdName = dbById?.name ?? effectiveLocalById?.name;
+    const ownerByIdHash = effectiveLocalById?.credHash;
+    const hasOwnerById = Boolean(dbById || effectiveLocalById);
 
     const conflictingEmailOwnerId =
-        dbByEmail && dbByEmail.employee_id !== cleanId
-            ? dbByEmail.employee_id
-            : input.localByEmail && input.localByEmail.employeeId !== cleanId
-              ? input.localByEmail.employeeId
+        dbByEmail && dbByEmail.employeeId !== cleanId
+            ? dbByEmail.employeeId
+            : effectiveLocalByEmail && effectiveLocalByEmail.employeeId !== cleanId
+              ? effectiveLocalByEmail.employeeId
               : null;
 
     if (conflictingEmailOwnerId) {
@@ -593,10 +682,10 @@ export async function validateOperatorIdentityUniqueness(
     }
 
     if (hasOwnerById) {
-        if (ownerByIdEmail && !cleanEmail) {
+        if (input.mode === 'SIGN_UP') {
             return {
                 valid: false,
-                error: `Employee ID ${cleanId} already exists. Enter the registered Email ID for this account.`,
+                error: `Employee ID ${cleanId} is already registered to an existing operator${ownerByIdName ? ` (${ownerByIdName})` : ''}. Please use a unique Employee ID or Sign In instead.`,
             };
         }
         if (ownerByIdEmail && cleanEmail && ownerByIdEmail.trim().toLowerCase() !== cleanEmail) {
@@ -614,15 +703,17 @@ export async function validateOperatorIdentityUniqueness(
         if (ownerByIdHash && input.enteredCredHash !== ownerByIdHash) {
             return {
                 valid: false,
-                error:
-                    input.mode === 'SIGN_UP'
-                        ? `Employee ID ${cleanId} already exists. Enter the registered password or choose a unique Employee ID.`
-                        : `Invalid password for Employee ID ${cleanId}.`,
+                error: `Invalid password for Employee ID ${cleanId}.`,
             };
         }
     }
 
-    return { valid: true };
+    return {
+        valid: true,
+        matchedEmail: ownerByIdEmail?.trim().toLowerCase() || undefined,
+        deletedFromSupabase,
+        authoritativeProfile: dbById ?? undefined,
+    };
 }
 
 export function subscribeToLoginHistory(
@@ -854,4 +945,98 @@ export async function saveWhatIfScenarioDb(params: {
         p_computed_summary: params.computedSummary ?? null,
         p_saved_by: params.savedBy,
     });
+}
+
+// ----------------------------------------------------------------------------
+// Company Roster & Live Presence (public.user_present)
+// ----------------------------------------------------------------------------
+export type EmploymentStatus = 'ACTIVE' | 'ON_LEAVE' | 'LEFT';
+
+export interface UserPresentRecord {
+    employee_id: string;
+    full_name: string;
+    email: string | null;
+    role: UserRole;
+    shift: ShiftName;
+    asset_scope: string;
+    employment_status: EmploymentStatus;
+    session_status: LoginHistoryStatus;
+    is_currently_present: boolean;
+    joined_at: string;
+    left_at: string | null;
+    last_login_at: string | null;
+    last_logout_at: string | null;
+    notes: string | null;
+    updated_at: string;
+}
+
+export async function fetchUserPresentRoster(): Promise<{
+    records: UserPresentRecord[];
+    migrationNeeded: boolean;
+    error?: string;
+}> {
+    if (!supabase) {
+        return { records: [], migrationNeeded: false };
+    }
+
+    const res = await supabase
+        .from('user_present')
+        .select('*')
+        .order('is_currently_present', { ascending: false })
+        .order('last_login_at', { ascending: false });
+
+    if (res.error) {
+        return {
+            records: [],
+            migrationNeeded: isMissingTableError(res.error),
+            error: res.error.message,
+        };
+    }
+
+    return {
+        records: (res.data ?? []) as UserPresentRecord[],
+        migrationNeeded: false,
+    };
+}
+
+export async function updateUserPresentStatusDb(input: {
+    employeeId: string;
+    employmentStatus: EmploymentStatus;
+    notes?: string;
+    role?: UserRole;
+    shift?: ShiftName;
+    assetScope?: string;
+}): Promise<{ record?: UserPresentRecord; error?: string }> {
+    if (!supabase) return { error: 'Supabase is not configured.' };
+
+    const res = await supabase.rpc('rpc_update_user_present_status', {
+        p_employee_id: input.employeeId,
+        p_employment_status: input.employmentStatus,
+        p_notes: input.notes ?? null,
+        p_role: input.role ?? null,
+        p_shift: input.shift ?? null,
+        p_asset_scope: input.assetScope ?? null,
+    });
+
+    if (res.error) return { error: res.error.message };
+    const row = Array.isArray(res.data) ? res.data[0] : null;
+    return { record: row ? (row as UserPresentRecord) : undefined };
+}
+
+export function subscribeToUserPresent(onChange: () => void): () => void {
+    if (!supabase) return () => undefined;
+
+    const client = supabase;
+    const channel = client
+        .channel('ongc-user-present-realtime')
+        .on(
+            'postgres_changes',
+            { event: '*', schema: 'public', table: 'user_present' },
+            () => onChange()
+        )
+        .subscribe();
+
+    return () => {
+        void client.removeChannel(channel);
+    };
 }
