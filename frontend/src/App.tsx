@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
+import { AuthMorphToastHost } from '@/components/effects/AuthMorphToast.tsx';
 import { useTelemetry } from '@/context/TelemetryContext.tsx';
 import { AlarmsPage } from '@/pages/monitoring/AlarmsPage.tsx';
 import { AnalyticsPage } from '@/pages/monitoring/AnalyticsPage.tsx';
@@ -71,6 +72,7 @@ export function App() {
   return (
     <BrowserRouter>
       <ScrollToTop />
+      <AuthMorphToastHost />
       <Routes>
         <Route path="/" element={<RequireAuth><LandingPage /></RequireAuth>} />
         <Route path="/login" element={<LoginPage />} />
