@@ -197,94 +197,85 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
             <Link
               to="/alarms"
               aria-label={`${activeAlerts} unacknowledged active alarms`}
-              className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono border shrink-0"
-              style={
-                isDarkHeader
-                  ? {
-                      borderColor: 'rgba(248, 113, 113, 0.65)',
-                      color: '#FCA5A5',
-                      backgroundColor: 'rgba(212, 93, 86, 0.24)',
-                    }
-                  : {
-                      borderColor: 'rgba(248, 113, 113, 0.40)',
-                      color: 'var(--ongc-status-crit)',
-                      backgroundColor: 'rgba(248, 113, 113, 0.10)',
-                    }
-              }
+              title={`${activeAlerts} active unacknowledged alarms`}
+              className={`hidden xl:inline-flex items-center gap-1.5 px-1.5 py-1 text-[13px] font-sans font-semibold tabular-nums shrink-0 transition-opacity hover:opacity-75 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--ongc-coral)] rounded-sm ${
+                isDarkHeader ? 'text-[#FCA5A5]' : 'text-[var(--ongc-status-crit)]'
+              }`}
             >
-              <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-              {activeAlerts}
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>{activeAlerts}</span>
             </Link>
           )}
 
           {user ? (
-            <Link
-              to="/login"
-              aria-label={`Operator profile: ${user.name}, ${user.employeeId}`}
-              title={`${user.name} · ${user.role} (${user.employeeId})`}
-              className={`hidden sm:inline-flex items-center gap-3 h-[44px] pl-3.5 pr-3.5 py-[3px] rounded-[10px] border shrink-0 transition-colors ${
-                isDarkHeader
-                  ? 'border-[rgba(247,243,242,0.22)] bg-[rgba(22,14,16,0.92)] text-[#FFFFFF] hover:border-[rgba(247,243,242,0.42)]'
-                  : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-card)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)]'
-              }`}
-            >
-              <span className="hidden xl:flex flex-col items-end justify-center leading-none min-w-0">
-                <span className="font-sans text-[13px] font-semibold tracking-[-0.01em] max-w-[144px] truncate whitespace-nowrap">
-                  {user.name}
-                </span>
-                <span
-                  className={`font-sans text-[10.5px] font-medium mt-[4px] whitespace-nowrap ${
-                    isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
-                  }`}
-                >
-                  {user.role}
-                </span>
-              </span>
-
+            <>
               <span
                 aria-hidden="true"
-                className={`hidden xl:block h-6 w-px shrink-0 ${
-                  isDarkHeader ? 'bg-[rgba(247,243,242,0.18)]' : 'bg-[var(--ongc-border)]'
+                className={`hidden sm:block h-6 w-px shrink-0 mx-1 ${
+                  isDarkHeader ? 'bg-[rgba(247,243,242,0.16)]' : 'bg-[var(--ongc-border-strong)]'
                 }`}
               />
 
-              <span
-                className={`w-[36px] h-[36px] rounded-[7px] overflow-hidden border shrink-0 flex items-center justify-center ${
-                  isDarkHeader
-                    ? 'border-[rgba(247,243,242,0.24)] bg-[rgba(247,243,242,0.06)]'
-                    : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)]'
+              <Link
+                to="/login"
+                aria-label={`Operator profile: ${user.name}, ${user.role}, Employee ID ${user.employeeId}`}
+                title={`${user.name} · ${user.role} (${user.employeeId})`}
+                className={`group hidden sm:inline-flex items-center gap-3 py-1 pl-1 pr-0.5 shrink-0 transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--ongc-coral)] rounded-sm ${
+                  isDarkHeader ? 'text-[#FFFFFF]' : 'text-[var(--ongc-ink)]'
                 }`}
               >
-                {showOperatorPhoto ? (
-                  <img
-                    src={operatorPhotoUrl!}
-                    alt={`${user.name} operator portrait`}
-                    onError={() => setPhotoLoadFailed(true)}
-                    className="w-full h-full object-cover object-top"
-                  />
-                ) : (
-                  <User
-                    className={`w-4 h-4 ${
-                      isDarkHeader ? 'text-[#D6CBC8]' : 'text-[var(--ongc-muted)]'
+                <span className="hidden xl:flex flex-col items-end justify-center leading-none min-w-0">
+                  <span className="font-sans text-[13px] font-semibold tracking-[-0.01em] max-w-[152px] truncate whitespace-nowrap">
+                    {user.name}
+                  </span>
+                  <span
+                    className={`font-sans text-[11px] font-normal mt-[4px] whitespace-nowrap ${
+                      isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
                     }`}
-                    aria-hidden="true"
-                  />
-                )}
-              </span>
+                  >
+                    {user.role}
+                  </span>
+                </span>
 
-              <span className="flex flex-col items-start justify-center leading-none">
                 <span
-                  className={`font-sans text-[10.5px] font-medium tracking-[0.01em] whitespace-nowrap ${
-                    isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
+                  className={`w-[36px] h-[36px] rounded-[6px] overflow-hidden border shrink-0 flex items-center justify-center transition-colors duration-200 ${
+                    isDarkHeader
+                      ? 'border-[rgba(247,243,242,0.18)] bg-[rgba(247,243,242,0.05)] group-hover:border-[rgba(247,243,242,0.48)]'
+                      : 'border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] group-hover:border-[var(--ongc-coral)]'
                   }`}
                 >
-                  Employee ID
+                  {showOperatorPhoto ? (
+                    <img
+                      src={operatorPhotoUrl!}
+                      alt={`${user.name} operator portrait`}
+                      onError={() => setPhotoLoadFailed(true)}
+                      className="w-full h-full object-cover object-top"
+                    />
+                  ) : (
+                    <User
+                      className={`w-4 h-4 ${
+                        isDarkHeader ? 'text-[#D6CBC8]' : 'text-[var(--ongc-muted)]'
+                      }`}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  )}
                 </span>
-                <span className="font-sans text-[13px] font-semibold tracking-[0.01em] tabular-nums whitespace-nowrap mt-[4px]">
-                  {user.employeeId}
+
+                <span className="flex flex-col items-start justify-center leading-none">
+                  <span className="font-sans text-[13px] font-semibold tracking-[0.01em] tabular-nums whitespace-nowrap">
+                    {user.employeeId}
+                  </span>
+                  <span
+                    className={`font-sans text-[11px] font-normal mt-[4px] whitespace-nowrap ${
+                      isDarkHeader ? 'text-[#CFC4C2]' : 'text-[var(--ongc-muted)]'
+                    }`}
+                  >
+                    Employee ID
+                  </span>
                 </span>
-              </span>
-            </Link>
+              </Link>
+            </>
           ) : (
             <Link
               to="/login"
@@ -407,7 +398,7 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
               onClick={() => setMobileMenuOpen(false)}
               className={
                 user
-                  ? 'inline-flex items-center gap-2 pl-1 pr-2.5 py-1 rounded-[9px] border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)]/70'
+                  ? 'inline-flex items-center gap-2.5 py-1 px-1'
                   : 'text-xs font-medium px-3 py-1.5 rounded-full border border-[var(--ongc-border-strong)]'
               }
             >
@@ -422,7 +413,7 @@ export function TopNavBar({ transparent = false }: { transparent?: boolean }) {
                         className="w-full h-full object-cover object-top"
                       />
                     ) : (
-                      <User className="w-3.5 h-3.5 text-[var(--ongc-muted)]" aria-hidden="true" />
+                      <User className="w-3.5 h-3.5 text-[var(--ongc-muted)]" strokeWidth={1.75} aria-hidden="true" />
                     )}
                   </span>
                   <span className="font-sans text-[12px] font-semibold tabular-nums whitespace-nowrap">
