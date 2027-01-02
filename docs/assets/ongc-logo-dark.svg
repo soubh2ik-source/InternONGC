@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 64 64" fill="none" role="img" aria-label="ONGC Production Monitoring System Logo">
+  <defs>
+    <linearGradient id="ongc-tone-dark" x1="12" y1="8" x2="52" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="60%" stop-color="#F7F3F2" />
+      <stop offset="100%" stop-color="#E6DAD8" />
+    </linearGradient>
+  </defs>
+
+  <path d="M 29.4 8.2 A 24 24 0 0 0 9.05 39 L 25.8 39 Z" stroke="url(#ongc-tone-dark)" stroke-width="2.4" stroke-linejoin="round" fill="none" />
+  <path d="M 34.6 8.2 A 24 24 0 0 1 54.95 39 L 38.2 39 Z" stroke="url(#ongc-tone-dark)" stroke-width="2.4" stroke-linejoin="round" fill="none" />
+  <path d="M 32 10.5 L 32 54" stroke="url(#ongc-tone-dark)" stroke-width="2.25" stroke-linecap="round" />
+  <path d="M 10.8 42.1 L 53.2 42.1 L 52.1 44.4 L 11.9 44.4 Z" fill="url(#ongc-tone-dark)" />
+  <path d="M 29.6 44.0 A 9.8 13.2 0 0 0 22.3 53.8" stroke="url(#ongc-tone-dark)" stroke-width="2.35" stroke-linecap="butt" fill="none" />
+  <path d="M 26.1 44.0 A 14.6 14.0 0 0 0 18.1 51.8" stroke="url(#ongc-tone-dark)" stroke-width="2.35" stroke-linecap="butt" fill="none" />
+  <path d="M 34.4 44.0 A 9.8 13.2 0 0 1 41.7 53.8" stroke="url(#ongc-tone-dark)" stroke-width="2.35" stroke-linecap="butt" fill="none" />
+  <path d="M 37.9 44.0 A 14.6 14.0 0 0 1 45.9 51.8" stroke="url(#ongc-tone-dark)" stroke-width="2.35" stroke-linecap="butt" fill="none" />
+  <path d="M 27.3 56 A 4.7 4.7 0 0 1 36.7 56 Z" fill="url(#ongc-tone-dark)" />
+</svg>
