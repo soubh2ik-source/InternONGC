@@ -12,13 +12,14 @@ import {
   LogIn,
   LogOut,
   ShieldCheck,
-  Trash2,
   User,
   UserPlus,
 } from 'lucide-react';
 import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
+import FoldSend from '@/components/effects/FoldSend.tsx';
 import { emitAuthMorphToast } from '@/components/effects/AuthMorphToast.tsx';
+import { ChangePasswordOtpDialog } from '@/components/auth/ChangePasswordOtpDialog.tsx';
 import {
   LiquidGlassErrorPopup,
   type LiquidGlassPasswordError,
@@ -30,6 +31,7 @@ import { useTelemetry } from '@/context/TelemetryContext.tsx';
 import {
   fetchUserPresentRoster,
   isSupabaseConfigured,
+  lookupOperatorByEmployeeIdDb,
   requestAssetAccessDb,
   subscribeToUserPresent,
   validateOperatorIdentityUniqueness,
@@ -71,25 +73,25 @@ interface PresetProfile {
 }
 
 const PRESET_PROFILES: PresetProfile[] = [
-    {
-      role: 'Operator',
-      employeeId: 'ONGC-208114',
-      name: 'R. Verma',
-      email: 'r.verma@ongc.co.in',
-    },
-    {
-      role: 'Production Engineer',
-      employeeId: 'ONGC-104892',
-      name: 'S. Dutta',
-      email: 's.dutta@ongc.co.in',
-    },
-    {
-      role: 'Admin',
-      employeeId: 'ONGC-900012',
-      name: 'S. Nair',
-      email: 's.nair@ongc.co.in',
-    },
-  ];
+  {
+    role: 'Operator',
+    employeeId: 'ONGC-208114',
+    name: 'R. Verma',
+    email: 'r.verma@ongc.co.in',
+  },
+  {
+    role: 'Production Engineer',
+    employeeId: 'ONGC-104892',
+    name: 'S. Dutta',
+    email: 's.dutta@ongc.co.in',
+  },
+  {
+    role: 'Admin',
+    employeeId: 'ONGC-900012',
+    name: 'S. Nair',
+    email: 's.nair@ongc.co.in',
+  },
+];
 
 async function hashOperatorSecret(rawPassword: string): Promise<string> {
   const clean = rawPassword;
@@ -364,33 +366,66 @@ function OperatorPhotoFrame({
   onTriggerUpload,
   onRemovePhoto,
 }: OperatorPhotoFrameProps) {
+  const { theme } = useTelemetry();
+  const isDayTheme = theme === 'light';
   const frameSize = compact ? 'w-20 h-20' : 'w-24 h-24 sm:w-28 sm:h-28';
+  const removeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [isRemovingPhoto, setIsRemovingPhoto] = useState(false);
+
+  useEffect(() => {
+    setIsRemovingPhoto(false);
+  }, [photoUrl]);
+
+  useEffect(
+    () => () => {
+      clearTimeout(removeTimerRef.current);
+    },
+    []
+  );
+
+  const showPlaceholder = !photoUrl || isRemovingPhoto;
 
   return (
     <div className="flex items-center gap-4">
       <div className="relative shrink-0 group">
         <button
           type="button"
-          onClick={editable ? onTriggerUpload : undefined}
+          onClick={
+            editable
+              ? () => {
+                  clearTimeout(removeTimerRef.current);
+                  setIsRemovingPhoto(false);
+                  onTriggerUpload();
+                }
+              : undefined
+          }
           disabled={!editable}
-          aria-label={photoUrl ? 'Change operator photo' : 'Add operator photo'}
-          className={`${frameSize} rounded-2xl overflow-hidden border ${photoUrl ? 'border-[var(--ongc-border-strong)] border-solid' : 'border-[var(--ongc-border-strong)] border-dashed'
-            } bg-[var(--ongc-bg-soft)] flex items-center justify-center relative transition-colors ${editable ? 'hover:border-[var(--ongc-coral)] cursor-pointer' : 'cursor-default'
+          aria-label={photoUrl && !isRemovingPhoto ? 'Change operator photo' : 'Add operator photo'}
+          className={`${frameSize} rounded-2xl overflow-hidden border ${showPlaceholder ? 'border-[var(--ongc-border-strong)] border-dashed' : 'border-[var(--ongc-border-strong)] border-solid'
+            } bg-[var(--ongc-bg-soft)] flex items-center justify-center relative transition-colors duration-300 ${editable ? 'hover:border-[var(--ongc-coral)] cursor-pointer' : 'cursor-default'
             }`}
         >
-          {photoUrl ? (
+          <div
+            aria-hidden={!showPlaceholder}
+            className={`absolute inset-0 flex flex-col items-center justify-center text-center p-2 gap-1 transition-all duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+              showPlaceholder ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+            }`}
+          >
+            <User className="w-6 h-6 text-[var(--ongc-coral)] opacity-85" aria-hidden="true" />
+            <span className="text-[11px] font-sans font-medium text-[var(--ongc-muted)]">
+              Add Photo
+            </span>
+          </div>
+          {photoUrl && (
             <img
               src={photoUrl}
               alt={`${operatorName} operator portrait`}
-              className="w-full h-full object-cover object-top"
+              className={`relative w-full h-full object-cover object-top transition-all duration-[900ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
+                isRemovingPhoto
+                  ? 'opacity-0 scale-[0.86] -translate-y-1 blur-[3px] pointer-events-none'
+                  : 'opacity-100 scale-100 translate-y-0 blur-0'
+              }`}
             />
-          ) : (
-            <div className="flex flex-col items-center justify-center text-center p-2 gap-1">
-              <User className="w-6 h-6 text-[var(--ongc-coral)] opacity-85" aria-hidden="true" />
-              <span className="text-[11px] font-sans font-medium text-[var(--ongc-muted)]">
-                Add Photo
-              </span>
-            </div>
           )}
 
           {/* Architectural corner accents */}
@@ -423,28 +458,63 @@ function OperatorPhotoFrame({
         <div className="text-sm font-semibold text-[var(--ongc-ink)] truncate">
           {operatorName.trim() || 'Operator Identity'}
         </div>
-        <div className="text-xs text-[var(--ongc-muted)]">
-          {photoUrl ? 'Profile photo attached' : 'No photo provided — click Add Photo to upload'}
+        <div className="text-xs text-[var(--ongc-muted)] transition-opacity duration-200">
+          {!photoUrl
+            ? 'No photo provided — click Add Photo to upload'
+            : isRemovingPhoto
+              ? 'Removing profile photo...'
+              : 'Profile photo attached'}
         </div>
         {editable && (
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
-              onClick={onTriggerUpload}
+              onClick={() => {
+                clearTimeout(removeTimerRef.current);
+                setIsRemovingPhoto(false);
+                onTriggerUpload();
+              }}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border border-[var(--ongc-border-strong)] bg-[var(--ongc-bg-soft)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] cursor-pointer transition-colors"
             >
               <Camera className="w-3 h-3 text-[var(--ongc-coral)]" aria-hidden="true" />
-              {photoUrl ? 'Adjust / Change Photo' : 'Add Photo'}
+              {photoUrl && !isRemovingPhoto ? 'Adjust / Change Photo' : 'Add Photo'}
             </button>
             {photoUrl && (
-              <button
-                type="button"
-                onClick={onRemovePhoto}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-status-crit)] cursor-pointer transition-colors"
-              >
-                <Trash2 className="w-3 h-3" aria-hidden="true" />
-                Remove
-              </button>
+              <FoldSend
+                onSend={() => {
+                  clearTimeout(removeTimerRef.current);
+                }}
+                onFlyStart={() => {
+                  clearTimeout(removeTimerRef.current);
+                  setIsRemovingPhoto(true);
+                }}
+                onError={() => {
+                  clearTimeout(removeTimerRef.current);
+                  setIsRemovingPhoto(false);
+                }}
+                onSuccess={() => {
+                  clearTimeout(removeTimerRef.current);
+                  setIsRemovingPhoto(true);
+                  removeTimerRef.current = setTimeout(() => {
+                    onRemovePhoto();
+                  }, 280);
+                }}
+                label="Remove"
+                pendingLabel="Removing"
+                successLabel="Removed"
+                retryLabel="Try again"
+                background={isDayTheme ? '#60a5fa' : '#f87171'}
+                borderColor="transparent"
+                color="#000000"
+                successColor="#000000"
+                errorColor="#000000"
+                width={108}
+                height={28}
+                radius={14}
+                foldDuration={680}
+                flightDuration={1020}
+                resetDelay={900}
+              />
             )}
           </div>
         )}
@@ -483,6 +553,8 @@ export function LoginPage() {
     isSupabaseConfigured ? [] : PRESET_PROFILES
   );
   const [rosterVersion, setRosterVersion] = useState(0);
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [pwdDialogMode, setPwdDialogMode] = useState<'change' | 'forgot'>('change');
 
   const unlockAutofillField = (e: React.SyntheticEvent<HTMLInputElement>) => {
     e.currentTarget.readOnly = false;
@@ -660,8 +732,8 @@ export function LoginPage() {
         (remoteNameNorm !== '' && remoteNameNorm === cleanName);
       const allCoreIdentifiersMatch = requireEmailMatch
         ? matchedProfile.employeeId === cleanId &&
-          Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
-          credVerified
+        Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
+        credVerified
         : false;
 
       if (credVerified && (nameMatches || allCoreIdentifiersMatch)) {
@@ -1399,7 +1471,10 @@ export function LoginPage() {
                       </label>
                       <button
                         type="button"
-                        onClick={() => resetDialogRef.current?.showModal()}
+                        onClick={() => {
+                          setPwdDialogMode('forgot');
+                          setChangePwdOpen(true);
+                        }}
                         className="text-xs text-[var(--ongc-muted)] hover:text-[var(--ongc-ink)] cursor-pointer"
                       >
                         Forgot Password?
@@ -1765,6 +1840,18 @@ export function LoginPage() {
 
                     <button
                       type="button"
+                      onClick={() => {
+                        setPwdDialogMode('change');
+                        setChangePwdOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full text-xs border border-[var(--ongc-border-strong)] text-[var(--ongc-ink)] hover:border-[var(--ongc-coral)] cursor-pointer transition-colors"
+                    >
+                      <KeyRound className="w-3.5 h-3.5 text-[var(--ongc-coral)]" aria-hidden="true" />
+                      Change Password
+                    </button>
+
+                    <button
+                      type="button"
                       onClick={handleSignOut}
                       className="ml-auto inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-medium text-[var(--ongc-muted)] hover:text-[var(--ongc-status-crit)] cursor-pointer"
                     >
@@ -1779,6 +1866,73 @@ export function LoginPage() {
         </main>
 
         {/* Native Accessible Modals */}
+        <ChangePasswordOtpDialog
+          open={changePwdOpen}
+          onClose={() => setChangePwdOpen(false)}
+          mode={pwdDialogMode}
+          autoSendOnOpen={pwdDialogMode === 'forgot'}
+          employeeId={(pwdDialogMode === 'forgot' ? employeeId : (user?.employeeId ?? employeeId)).trim().toUpperCase()}
+          operatorName={(pwdDialogMode === 'forgot' ? fullName : (user?.name ?? fullName)).trim() || 'Operator'}
+          email={
+            (
+              pwdDialogMode === 'forgot'
+                ? findStoredProfileById(employeeId.trim().toUpperCase())?.email || ''
+                : user?.email ||
+                  email ||
+                  findStoredProfileById((user?.employeeId ?? employeeId).trim().toUpperCase())?.email ||
+                  ''
+            )
+              .trim()
+              .toLowerCase()
+          }
+          role={pwdDialogMode === 'forgot' ? role : (user?.role ?? role)}
+          shift={pwdDialogMode === 'forgot' ? shift : (user?.shift ?? shift)}
+          assetScope={pwdDialogMode === 'forgot' ? assetScope : (user?.assetScope ?? assetScope)}
+          onResolveProfileByEmployeeId={async (empId) => {
+            const cleanId = empId.trim().toUpperCase();
+            const local = findStoredProfileById(cleanId);
+            const remote = await lookupOperatorByEmployeeIdDb(cleanId);
+            if (remote) return remote;
+            if (local) {
+              return {
+                employeeId: local.employeeId,
+                email: local.email,
+                name: local.name,
+                role: local.role,
+                shift: local.shift,
+                assetScope: local.assetScope,
+              };
+            }
+            return null;
+          }}
+          onPasswordUpdated={async (newPassword, resolved) => {
+            const activeId = (resolved.employeeId || user?.employeeId || employeeId).trim().toUpperCase();
+            const existing = findStoredProfileById(activeId);
+            const activeEmail = (resolved.email || user?.email || email || existing?.email || '').trim().toLowerCase();
+            const newCredHash = await hashOperatorSecret(newPassword);
+            saveStoredProfile({
+              employeeId: activeId,
+              email: activeEmail || undefined,
+              name: resolved.operatorName || existing?.name || fullName.trim() || 'Operator',
+              role: resolved.role ?? existing?.role ?? role,
+              shift: resolved.shift ?? existing?.shift ?? shift,
+              assetScope: resolved.assetScope || existing?.assetScope || assetScope,
+              photoUrl: existing?.photoUrl ?? photoUrl ?? null,
+              credHash: newCredHash,
+              updatedAt: new Date().toISOString(),
+            });
+            if (pwdDialogMode === 'forgot') {
+              setEmployeeId(activeId);
+              if (!fullName.trim() && resolved.operatorName) setFullName(resolved.operatorName);
+              if (activeEmail) setEmail(activeEmail);
+            }
+            setPassword('');
+            setNoticeMsg(
+              `Password updated via Gmail OTP${activeEmail ? ` (${activeEmail})` : ''}. Use your new password on your next sign-in.`
+            );
+          }}
+        />
+
         <dialog
           ref={resetDialogRef}
           aria-labelledby="reset-dialog-title"

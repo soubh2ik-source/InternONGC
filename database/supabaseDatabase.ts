@@ -40,7 +40,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
 
 export const LOGIN_HISTORY_CHANNEL = 'ongc-login-history-realtime';
 
-export type LoginHistoryEventType = 'SIGN_UP' | 'SIGN_IN' | 'LOG_IN' | 'LOG_OUT';
+export type LoginHistoryEventType = 'SIGN_UP' | 'SIGN_IN' | 'LOG_IN' | 'LOG_OUT' | 'PASSWORD_CHANGE';
 export type LoginHistoryStatus = 'ACTIVE' | 'LOGGED_OUT';
 
 export interface LoginHistoryRecord {
@@ -425,6 +425,207 @@ export async function recordAuthLifecycleEvent(input: {
     broadcastLocalHistory(localRecord);
     syncTrackerFileInDev([localRecord], false);
     return { record: localRecord, authNotice, authError };
+}
+
+/**
+ * Looks up an operator's registered profile & sign-up email by Employee ID
+ * from public.user_present (falling back to public.operator_profiles).
+ */
+export async function lookupOperatorByEmployeeIdDb(employeeId: string): Promise<{
+    employeeId: string;
+    email?: string;
+    name: string;
+    role: UserRole;
+    shift: ShiftName;
+    assetScope: string;
+} | null> {
+    if (!supabase) return null;
+    const cleanId = employeeId.trim().toUpperCase();
+    if (!cleanId) return null;
+
+    const upRes = await supabase
+        .from('user_present')
+        .select('employee_id,email,full_name,role,shift,asset_scope')
+        .eq('employee_id', cleanId)
+        .maybeSingle();
+
+    if (!upRes.error && upRes.data) {
+        const row = upRes.data as Record<string, unknown>;
+        return {
+            employeeId: String(row.employee_id).toUpperCase(),
+            email: row.email ? String(row.email).toLowerCase() : undefined,
+            name: String(row.full_name ?? 'Operator'),
+            role: row.role as UserRole,
+            shift: row.shift as ShiftName,
+            assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+        };
+    }
+
+    const opRes = await supabase
+        .from('operator_profiles')
+        .select('employee_id,email,full_name,role,shift,asset_scope')
+        .eq('employee_id', cleanId)
+        .maybeSingle();
+
+    if (!opRes.error && opRes.data) {
+        const row = opRes.data as Record<string, unknown>;
+        return {
+            employeeId: String(row.employee_id).toUpperCase(),
+            email: row.email ? String(row.email).toLowerCase() : undefined,
+            name: String(row.full_name ?? 'Operator'),
+            role: row.role as UserRole,
+            shift: row.shift as ShiftName,
+            assetScope: String(row.asset_scope ?? 'Mumbai Offshore & Mehsana'),
+        };
+    }
+
+    return null;
+}
+
+/**
+ * Sends a 6-digit password-recovery OTP to the operator's registered email
+ * using Supabase Auth + Custom SMTP (Reset Password template uses {{ .Token }}).
+ */
+export async function sendPasswordChangeOtpDb(email: string): Promise<{
+    ok: boolean;
+    error?: string;
+}> {
+    if (!supabase) {
+        return { ok: false, error: 'Supabase is not configured. Connect Supabase Auth and Custom SMTP first.' };
+    }
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !cleanEmail.includes('@')) {
+        return { ok: false, error: 'No valid sign-up email / Gmail is linked to this operator account.' };
+    }
+
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail);
+    if (error) {
+        return { ok: false, error: error.message };
+    }
+    return { ok: true };
+}
+
+/**
+ * Verifies the Gmail recovery OTP via Supabase Auth and updates the user's password.
+ * When otpAlreadyVerified is true (e.g., retrying a weak/duplicate new password after
+ * verifyOtp succeeded), skips re-consuming the one-time code and calls updateUser directly.
+ */
+export async function verifyPasswordOtpAndUpdateDb(input: {
+    email: string;
+    otp: string;
+    newPassword: string;
+    otpAlreadyVerified?: boolean;
+    employeeId: string;
+    operatorName: string;
+    role: UserRole;
+    shift: ShiftName;
+    assetScope: string;
+}): Promise<{
+    ok: boolean;
+    otpVerified: boolean;
+    error?: string;
+    notice?: string;
+}> {
+    if (!supabase) {
+        return {
+            ok: false,
+            otpVerified: Boolean(input.otpAlreadyVerified),
+            error: 'Supabase is not configured.',
+        };
+    }
+
+    const cleanEmail = input.email.trim().toLowerCase();
+    const cleanOtp = input.otp.replace(/\D/g, '');
+    const cleanEmpId = input.employeeId.trim().toUpperCase();
+    const cleanName = input.operatorName.trim() || 'Operator';
+    const cleanScope = input.assetScope.trim() || 'Mumbai Offshore & Mehsana';
+
+    let verified = Boolean(input.otpAlreadyVerified);
+
+    if (!verified) {
+        if (cleanOtp.length < 6) {
+            return {
+                ok: false,
+                otpVerified: false,
+                error: 'Enter the 6-digit (or 8-digit) verification code sent to your email.',
+            };
+        }
+
+        const verifyRes = await supabase.auth.verifyOtp({
+            email: cleanEmail,
+            token: cleanOtp,
+            type: 'recovery',
+        });
+
+        if (verifyRes.error) {
+            return {
+                ok: false,
+                otpVerified: false,
+                error: verifyRes.error.message,
+            };
+        }
+        verified = true;
+    }
+
+    const updateRes = await supabase.auth.updateUser({
+        password: input.newPassword,
+    });
+
+    if (updateRes.error) {
+        return {
+            ok: false,
+            otpVerified: verified,
+            error: updateRes.error.message,
+        };
+    }
+
+    const credentialMask = await createMaskedCredentialFingerprint(input.newPassword);
+    const localRecord: LoginHistoryRecord = {
+        id: `pwd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        auth_user_id: updateRes.data.user?.id ?? null,
+        email: cleanEmail,
+        employee_id: cleanEmpId,
+        operator_name: cleanName,
+        role: input.role,
+        shift: input.shift,
+        asset_scope: cleanScope,
+        credential_mask: credentialMask,
+        auth_provider: 'SUPABASE_AUTH_OTP_RECOVERY',
+        event_type: 'PASSWORD_CHANGE',
+        session_status: 'ACTIVE',
+        created_at: new Date().toISOString(),
+    };
+
+    try {
+        const auditRpc = await supabase.rpc('rpc_page02_record_password_change', {
+            p_email: cleanEmail,
+            p_employee_id: cleanEmpId,
+            p_operator_name: cleanName,
+            p_role: input.role,
+            p_shift: input.shift,
+            p_asset_scope: cleanScope,
+            p_credential_mask: credentialMask,
+        });
+
+        if (!auditRpc.error && Array.isArray(auditRpc.data) && auditRpc.data[0]) {
+            const inserted = mapCredentialRowToHistory(auditRpc.data[0] as Record<string, unknown>);
+            broadcastLocalHistory(inserted);
+            syncTrackerFileInDev([inserted], false);
+        } else {
+            broadcastLocalHistory(localRecord);
+            syncTrackerFileInDev([localRecord], false);
+        }
+    } catch {
+        // Password change in Supabase Auth already succeeded; don't fail if audit migration isn't run yet
+        broadcastLocalHistory(localRecord);
+        syncTrackerFileInDev([localRecord], false);
+    }
+
+    return {
+        ok: true,
+        otpVerified: true,
+        notice: `Password updated for ${cleanEmail}. Use your new password next time you sign in.`,
+    };
 }
 
 function syncTrackerFileInDev(records: LoginHistoryRecord[], replaceAll = false): void {

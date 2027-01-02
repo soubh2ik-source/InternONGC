@@ -48,6 +48,13 @@ function getEventBadgeStyle(eventType: LoginHistoryEventType): {
       bg: 'rgba(52, 211, 153, 0.12)',
     };
   }
+  if (eventType === 'PASSWORD_CHANGE') {
+    return {
+      border: 'rgba(251, 191, 36, 0.45)',
+      color: 'var(--ongc-status-warn)',
+      bg: 'rgba(251, 191, 36, 0.12)',
+    };
+  }
   return {
     border: 'var(--ongc-border-strong)',
     color: 'var(--ongc-muted)',
@@ -70,7 +77,7 @@ export function LoginHistoryPage() {
   const [migrationNeeded, setMigrationNeeded] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [eventFilter, setEventFilter] = useState<'ALL' | 'SIGN_UP' | 'SIGN_IN' | 'LOG_OUT'>('ALL');
+  const [eventFilter, setEventFilter] = useState<'ALL' | 'SIGN_UP' | 'SIGN_IN' | 'LOG_OUT' | 'PASSWORD_CHANGE'>('ALL');
   const [search, setSearch] = useState('');
 
   const refreshHistory = useCallback(async () => {
@@ -274,7 +281,7 @@ export function LoginHistoryPage() {
         <div className="ongc-panel p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              {(['ALL', 'SIGN_UP', 'SIGN_IN', 'LOG_OUT'] as const).map((tab) => (
+              {(['ALL', 'SIGN_UP', 'SIGN_IN', 'LOG_OUT', 'PASSWORD_CHANGE'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
