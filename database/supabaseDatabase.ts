@@ -1153,6 +1153,8 @@ export async function saveWhatIfScenarioDb(params: {
 // ----------------------------------------------------------------------------
 export type EmploymentStatus = 'ACTIVE' | 'ON_LEAVE' | 'LEFT';
 
+export const OPERATOR_PHOTOS_BUCKET = 'operator-photos';
+
 export interface UserPresentRecord {
     employee_id: string;
     full_name: string;
@@ -1163,12 +1165,129 @@ export interface UserPresentRecord {
     employment_status: EmploymentStatus;
     session_status: LoginHistoryStatus;
     is_currently_present: boolean;
+    photo_url?: string | null;
+    photo_updated_at?: string | null;
     joined_at: string;
     left_at: string | null;
     last_login_at: string | null;
     last_logout_at: string | null;
     notes: string | null;
     updated_at: string;
+}
+
+function sanitizeEmployeePhotoPath(employeeId: string): string {
+    const clean = employeeId.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    return `${clean || 'OPERATOR'}.jpg`;
+}
+
+function dataUrlToBlob(dataUrl: string): Blob {
+    const [header, base64 = ''] = dataUrl.split(',');
+    const mimeMatch = header?.match(/data:([^;]+);base64/i);
+    const mime = mimeMatch?.[1] || 'image/jpeg';
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+}
+
+/**
+ * Uploads an operator portrait to Supabase Storage bucket 'operator-photos'
+ * and saves the clean public URL into public.user_present.photo_url (which
+ * automatically updates the public.user_withphoto view).
+ */
+export async function uploadOperatorPhotoDb(
+    employeeId: string,
+    imageDataUrl: string
+): Promise<{ photoUrl: string | null; error?: string }> {
+    if (!supabase) return { photoUrl: null, error: 'Supabase is not configured.' };
+    const cleanId = employeeId.trim().toUpperCase();
+    if (!cleanId) return { photoUrl: null, error: 'Employee ID is required.' };
+    if (!imageDataUrl.startsWith('data:image/')) {
+        // Already a hosted URL — just sync reference onto user_present
+        const url = imageDataUrl.trim();
+        if (!url) return { photoUrl: null };
+        const rpcRes = await supabase.rpc('rpc_update_user_present_photo', {
+            p_employee_id: cleanId,
+            p_photo_url: url,
+        });
+        if (rpcRes.error) {
+            await supabase
+                .from('user_present')
+                .update({ photo_url: url, photo_updated_at: new Date().toISOString() })
+                .eq('employee_id', cleanId);
+        }
+        return { photoUrl: url };
+    }
+
+    const filePath = sanitizeEmployeePhotoPath(cleanId);
+    const blob = dataUrlToBlob(imageDataUrl);
+    const uploadRes = await supabase.storage
+        .from(OPERATOR_PHOTOS_BUCKET)
+        .upload(filePath, blob, {
+            contentType: blob.type || 'image/jpeg',
+            upsert: true,
+            cacheControl: '3600',
+        });
+
+    if (uploadRes.error) {
+        return { photoUrl: null, error: uploadRes.error.message };
+    }
+
+    const { data: pubData } = supabase.storage
+        .from(OPERATOR_PHOTOS_BUCKET)
+        .getPublicUrl(filePath);
+    const versionedUrl = `${pubData.publicUrl}?v=${Date.now()}`;
+
+    const rpcRes = await supabase.rpc('rpc_update_user_present_photo', {
+        p_employee_id: cleanId,
+        p_photo_url: versionedUrl,
+    });
+
+    if (rpcRes.error) {
+        const directRes = await supabase
+            .from('user_present')
+            .update({ photo_url: versionedUrl, photo_updated_at: new Date().toISOString() })
+            .eq('employee_id', cleanId);
+        if (directRes.error) {
+            return { photoUrl: versionedUrl, error: directRes.error.message };
+        }
+    }
+
+    return { photoUrl: versionedUrl };
+}
+
+/**
+ * Deletes the operator's portrait from Supabase Storage and clears
+ * public.user_present.photo_url (and public.user_withphoto automatically).
+ */
+export async function removeOperatorPhotoDb(
+    employeeId: string
+): Promise<{ ok: boolean; error?: string }> {
+    if (!supabase) return { ok: false, error: 'Supabase is not configured.' };
+    const cleanId = employeeId.trim().toUpperCase();
+    if (!cleanId) return { ok: false, error: 'Employee ID is required.' };
+
+    const filePath = sanitizeEmployeePhotoPath(cleanId);
+    await supabase.storage.from(OPERATOR_PHOTOS_BUCKET).remove([filePath]);
+
+    const rpcRes = await supabase.rpc('rpc_update_user_present_photo', {
+        p_employee_id: cleanId,
+        p_photo_url: null,
+    });
+
+    if (rpcRes.error) {
+        const directRes = await supabase
+            .from('user_present')
+            .update({ photo_url: null, photo_updated_at: null })
+            .eq('employee_id', cleanId);
+        if (directRes.error) {
+            return { ok: false, error: directRes.error.message };
+        }
+    }
+
+    return { ok: true };
 }
 
 export async function fetchUserPresentRoster(): Promise<{

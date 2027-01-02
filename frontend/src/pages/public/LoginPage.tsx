@@ -32,8 +32,10 @@ import {
   fetchUserPresentRoster,
   isSupabaseConfigured,
   lookupOperatorByEmployeeIdDb,
+  removeOperatorPhotoDb,
   requestAssetAccessDb,
   subscribeToUserPresent,
+  uploadOperatorPhotoDb,
   validateOperatorIdentityUniqueness,
   type UserPresentRecord,
 } from '@db/supabaseDatabase.ts';
@@ -265,10 +267,34 @@ function syncLocalProfilesWithRoster(records: UserPresentRecord[]): boolean {
       }
     }
 
-    // 2. Sync edited fields (name, email, role, shift, assetScope) from Supabase while keeping photoUrl & credHash
+    // 2. Sync edited fields (name, email, role, shift, assetScope, photo_url) from Supabase while keeping credHash
     for (const [id, remote] of byId.entries()) {
       const local = preserved.get(id);
-      if (!local) continue;
+      const hasPhotoColumn = 'photo_url' in remote;
+      const remotePhotoUrl = hasPhotoColumn
+        ? ((remote.photo_url ?? '').trim() || null)
+        : undefined;
+
+      if (!local) {
+        if (remotePhotoUrl) {
+          const nextName = (remote.full_name ?? '').trim() || 'Operator';
+          const nextEmail = (remote.email ?? '').trim().toLowerCase() || undefined;
+          const seeded: StoredOperatorProfile = {
+            employeeId: id,
+            email: nextEmail,
+            name: nextName,
+            role: remote.role,
+            shift: remote.shift,
+            assetScope: (remote.asset_scope ?? '').trim() || 'Mumbai Offshore & Mehsana',
+            photoUrl: remotePhotoUrl,
+            updatedAt: remote.photo_updated_at || remote.updated_at || new Date().toISOString(),
+          };
+          map[`id:${id}`] = seeded;
+          if (nextEmail) map[`email:${nextEmail}`] = seeded;
+          changed = true;
+        }
+        continue;
+      }
 
       const nextName = (remote.full_name ?? '').trim() || local.name;
       const nextEmail = (remote.email ?? '').trim().toLowerCase() || undefined;
@@ -276,13 +302,21 @@ function syncLocalProfilesWithRoster(records: UserPresentRecord[]): boolean {
       const nextShift = remote.shift ?? local.shift;
       const nextScope = (remote.asset_scope ?? '').trim() || local.assetScope;
       const oldEmail = (local.email ?? '').trim().toLowerCase() || undefined;
+      const nextPhotoUrl = hasPhotoColumn
+        ? (remotePhotoUrl
+            ? remotePhotoUrl
+            : local.photoUrl?.startsWith('http')
+              ? null
+              : (local.photoUrl ?? null))
+        : (local.photoUrl ?? null);
 
       const fieldsChanged =
         local.name !== nextName ||
         oldEmail !== nextEmail ||
         local.role !== nextRole ||
         local.shift !== nextShift ||
-        local.assetScope !== nextScope;
+        local.assetScope !== nextScope ||
+        (local.photoUrl ?? null) !== nextPhotoUrl;
 
       const updated: StoredOperatorProfile = {
         ...local,
@@ -292,6 +326,7 @@ function syncLocalProfilesWithRoster(records: UserPresentRecord[]): boolean {
         role: nextRole,
         shift: nextShift,
         assetScope: nextScope,
+        photoUrl: nextPhotoUrl,
         updatedAt: fieldsChanged ? remote.updated_at || new Date().toISOString() : local.updatedAt,
       };
 
@@ -566,6 +601,7 @@ export function LoginPage() {
   const accessDialogRef = useRef<HTMLDialogElement>(null);
   const submittingRef = useRef(false);
   const rosterSyncedRef = useRef(false);
+  const photoBackfillAttemptedRef = useRef<Set<string>>(new Set());
   const passwordPopupSeqRef = useRef(0);
   const passwordInputRef = useRef<HTMLInputElement>(null);
   const passwordWrapRef = useRef<HTMLDivElement>(null);
@@ -605,6 +641,50 @@ export function LoginPage() {
         const localChanged = syncLocalProfilesWithRoster(res.records);
         if (localChanged) {
           setRosterVersion((v) => v + 1);
+        }
+
+        // Automatically backfill any pre-existing localStorage photos into Supabase Storage + user_present
+        const byId = new Map<string, UserPresentRecord>();
+        for (const r of res.records) {
+          const rid = (r.employee_id ?? '').trim().toUpperCase();
+          if (rid) byId.set(rid, r);
+        }
+        const pendingUploads = new Map<string, string>();
+        const localMap = readProfileMap();
+        for (const entry of Object.values(localMap)) {
+          const eid = (entry?.employeeId ?? '').trim().toUpperCase();
+          const url = entry?.photoUrl ?? '';
+          if (!eid || !url.startsWith('data:image/')) continue;
+          if (photoBackfillAttemptedRef.current.has(eid)) continue;
+          const remote = byId.get(eid);
+          if (!remote || !('photo_url' in remote)) continue;
+          if ((remote.photo_url ?? '').trim()) continue;
+          pendingUploads.set(eid, url);
+        }
+
+        if (pendingUploads.size > 0) {
+          for (const eid of pendingUploads.keys()) {
+            photoBackfillAttemptedRef.current.add(eid);
+          }
+          void (async () => {
+            let syncedCount = 0;
+            for (const [eid, dataUrl] of pendingUploads.entries()) {
+              const uploaded = await uploadOperatorPhotoDb(eid, dataUrl);
+              if (!uploaded.photoUrl) continue;
+              const latest = findStoredProfileById(eid);
+              if (latest) {
+                saveStoredProfile({
+                  ...latest,
+                  photoUrl: uploaded.photoUrl,
+                  updatedAt: new Date().toISOString(),
+                });
+                syncedCount += 1;
+              }
+            }
+            if (active && syncedCount > 0) {
+              setRosterVersion((v) => v + 1);
+            }
+          })();
         }
       }
 
@@ -794,18 +874,51 @@ export function LoginPage() {
             (!existing?.credHash || enteredHash === existing.credHash));
 
         if (canUpdateExistingNow) {
+          const targetId = existing?.employeeId ?? resolvedId;
+          const targetEmail = activeEmail.trim().toLowerCase() || existing?.email;
+          const targetName = activeName.trim() || existing?.name || 'Operator';
+          const targetRole = user?.role ?? existing?.role ?? role;
+          const targetShift = user?.shift ?? existing?.shift ?? shift;
+          const targetScope = user?.assetScope ?? existing?.assetScope ?? assetScope;
+          const targetCredHash = existing?.credHash ?? (enteredHash || undefined);
+
           saveStoredProfile({
-            employeeId: existing?.employeeId ?? resolvedId,
-            email: activeEmail.trim().toLowerCase() || existing?.email,
-            name: activeName.trim() || existing?.name || 'Operator',
-            role: user?.role ?? existing?.role ?? role,
-            shift: user?.shift ?? existing?.shift ?? shift,
-            assetScope: user?.assetScope ?? existing?.assetScope ?? assetScope,
+            employeeId: targetId,
+            email: targetEmail,
+            name: targetName,
+            role: targetRole,
+            shift: targetShift,
+            assetScope: targetScope,
             photoUrl: resized,
-            credHash: existing?.credHash ?? (enteredHash || undefined),
+            credHash: targetCredHash,
             updatedAt: new Date().toISOString(),
           });
           setPhotoDirty(false);
+
+          if (isSupabaseConfigured) {
+            setNoticeMsg('Uploading operator photo to Supabase...');
+            const uploaded = await uploadOperatorPhotoDb(targetId, resized);
+            if (uploaded.photoUrl) {
+              setPhotoUrl(uploaded.photoUrl);
+              saveStoredProfile({
+                employeeId: targetId,
+                email: targetEmail,
+                name: targetName,
+                role: targetRole,
+                shift: targetShift,
+                assetScope: targetScope,
+                photoUrl: uploaded.photoUrl,
+                credHash: targetCredHash,
+                updatedAt: new Date().toISOString(),
+              });
+              setNoticeMsg('Operator photo saved to your profile and Supabase user_present.');
+              return;
+            }
+            setNoticeMsg(
+              `Operator photo updated locally${uploaded.error ? ` (Supabase sync pending: ${uploaded.error})` : '.'}`
+            );
+            return;
+          }
         }
       }
       setNoticeMsg('Operator photo updated and linked to your profile.');
@@ -825,6 +938,13 @@ export function LoginPage() {
     setPhotoUrl(null);
     setPhotoDirty(false);
     clearStoredProfilePhoto(activeId, activeEmail);
+    if (isSupabaseConfigured && activeId.trim()) {
+      void removeOperatorPhotoDb(activeId).then((res) => {
+        if (!res.ok && res.error) {
+          setNoticeMsg(`Operator photo removed locally (Supabase sync pending: ${res.error}).`);
+        }
+      });
+    }
     setNoticeMsg('Operator photo removed for this profile.');
   };
 
@@ -989,6 +1109,25 @@ export function LoginPage() {
       },
       password
     );
+
+    if (isSupabaseConfigured && effectivePhoto && effectivePhoto.startsWith('data:image/')) {
+      void uploadOperatorPhotoDb(finalId, effectivePhoto).then((uploaded) => {
+        if (!uploaded.photoUrl) return;
+        const latest = findStoredProfileById(finalId);
+        saveStoredProfile({
+          employeeId: finalId,
+          email: latest?.email ?? finalEmail,
+          name: latest?.name ?? cleanName,
+          role: latest?.role ?? nextRole,
+          shift: latest?.shift ?? nextShift,
+          assetScope: latest?.assetScope ?? nextScope,
+          photoUrl: uploaded.photoUrl,
+          credHash: latest?.credHash ?? matchedProfile?.credHash ?? enteredHash,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    }
+
     submittingRef.current = false;
     setSubmitting(false);
 
@@ -1081,6 +1220,25 @@ export function LoginPage() {
       },
       password
     );
+
+    if (isSupabaseConfigured && effectivePhoto && effectivePhoto.startsWith('data:image/')) {
+      void uploadOperatorPhotoDb(cleanId, effectivePhoto).then((uploaded) => {
+        if (!uploaded.photoUrl) return;
+        const latest = findStoredProfileById(cleanId);
+        saveStoredProfile({
+          employeeId: cleanId,
+          email: latest?.email ?? cleanEmail,
+          name: latest?.name ?? cleanName,
+          role: latest?.role ?? role,
+          shift: latest?.shift ?? shift,
+          assetScope: latest?.assetScope ?? assetScope,
+          photoUrl: uploaded.photoUrl,
+          credHash: latest?.credHash ?? credHash,
+          updatedAt: new Date().toISOString(),
+        });
+      });
+    }
+
     submittingRef.current = false;
     setSubmitting(false);
 
