@@ -19,6 +19,10 @@ import {
 import { OngcLogo, WaveContours } from '@/components/brand/OngcBrandMark.tsx';
 import { HeroKineticText } from '@/components/effects/HeroKineticText.tsx';
 import { emitAuthMorphToast } from '@/components/effects/AuthMorphToast.tsx';
+import {
+  LiquidGlassErrorPopup,
+  type LiquidGlassPasswordError,
+} from '@/components/effects/LiquidGlassErrorPopup.tsx';
 import { preloadHeroImages } from '@/components/effects/HeroWaterSurface.tsx';
 import { RevealBlock } from '@/components/effects/ScrollChoreography.tsx';
 import { FooterBar, TopNavBar } from '@/components/layout/AppShell.tsx';
@@ -29,6 +33,7 @@ import {
   requestAssetAccessDb,
   subscribeToUserPresent,
   validateOperatorIdentityUniqueness,
+  type UserPresentRecord,
 } from '@db/supabaseDatabase.ts';
 import type { ShiftName, UserRole } from '@core/types/monitoring.ts';
 
@@ -225,23 +230,91 @@ function removeStoredProfile(employeeId: string, email?: string): void {
   }
 }
 
-function pruneLocalProfilesNotInRoster(presentIds: Set<string>): void {
+function syncLocalProfilesWithRoster(records: UserPresentRecord[]): boolean {
   try {
     const map = readProfileMap();
+    const byId = new Map<string, UserPresentRecord>();
+    for (const r of records) {
+      const id = (r.employee_id ?? '').trim().toUpperCase();
+      if (id) byId.set(id, r);
+    }
+
     let changed = false;
+
+    // 1. Collect existing cached photoUrl/credHash per employeeId before pruning/re-keying
+    const preserved = new Map<string, StoredOperatorProfile>();
     for (const [key, entry] of Object.entries(map)) {
       const entryId = (entry?.employeeId ?? '').trim().toUpperCase();
-      if (!entryId || !presentIds.has(entryId)) {
+      if (!entryId || !byId.has(entryId)) {
         delete map[key];
+        changed = true;
+        continue;
+      }
+      const prev = preserved.get(entryId);
+      if (!prev) {
+        preserved.set(entryId, entry);
+      } else {
+        preserved.set(entryId, {
+          ...prev,
+          ...entry,
+          photoUrl: entry.photoUrl || prev.photoUrl || null,
+          credHash: entry.credHash ?? prev.credHash,
+        });
+      }
+    }
+
+    // 2. Sync edited fields (name, email, role, shift, assetScope) from Supabase while keeping photoUrl & credHash
+    for (const [id, remote] of byId.entries()) {
+      const local = preserved.get(id);
+      if (!local) continue;
+
+      const nextName = (remote.full_name ?? '').trim() || local.name;
+      const nextEmail = (remote.email ?? '').trim().toLowerCase() || undefined;
+      const nextRole = remote.role ?? local.role;
+      const nextShift = remote.shift ?? local.shift;
+      const nextScope = (remote.asset_scope ?? '').trim() || local.assetScope;
+      const oldEmail = (local.email ?? '').trim().toLowerCase() || undefined;
+
+      const fieldsChanged =
+        local.name !== nextName ||
+        oldEmail !== nextEmail ||
+        local.role !== nextRole ||
+        local.shift !== nextShift ||
+        local.assetScope !== nextScope;
+
+      const updated: StoredOperatorProfile = {
+        ...local,
+        employeeId: id,
+        email: nextEmail,
+        name: nextName,
+        role: nextRole,
+        shift: nextShift,
+        assetScope: nextScope,
+        updatedAt: fieldsChanged ? remote.updated_at || new Date().toISOString() : local.updatedAt,
+      };
+
+      if (fieldsChanged) {
+        changed = true;
+        if (oldEmail && oldEmail !== nextEmail && map[`email:${oldEmail}`]) {
+          delete map[`email:${oldEmail}`];
+        }
+        map[`id:${id}`] = updated;
+        if (nextEmail) {
+          map[`email:${nextEmail}`] = updated;
+        }
+      } else if (nextEmail && !map[`email:${nextEmail}`]) {
+        map[`email:${nextEmail}`] = updated;
         changed = true;
       }
     }
+
     if (changed) {
       localStorage.setItem(PROFILE_STORE_KEY, JSON.stringify(map));
       window.dispatchEvent(new Event('ongc-operator-profile-updated'));
     }
+    return changed;
   } catch {
-    // Ignore storage errors cleanly
+    return false;
   }
 }
 
@@ -400,6 +473,7 @@ export function LoginPage() {
   });
   const [photoDirty, setPhotoDirty] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [passwordPopup, setPasswordPopup] = useState<LiquidGlassPasswordError | null>(null);
   const [noticeMsg, setNoticeMsg] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [tilt, setTilt] = useState({ x: 0, y: 0 });
@@ -408,6 +482,7 @@ export function LoginPage() {
   const [rosterPresets, setRosterPresets] = useState<PresetProfile[]>(() =>
     isSupabaseConfigured ? [] : PRESET_PROFILES
   );
+  const [rosterVersion, setRosterVersion] = useState(0);
 
   const unlockAutofillField = (e: React.SyntheticEvent<HTMLInputElement>) => {
     e.currentTarget.readOnly = false;
@@ -419,6 +494,27 @@ export function LoginPage() {
   const accessDialogRef = useRef<HTMLDialogElement>(null);
   const submittingRef = useRef(false);
   const rosterSyncedRef = useRef(false);
+  const passwordPopupSeqRef = useRef(0);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
+  const passwordWrapRef = useRef<HTMLDivElement>(null);
+
+  const showInvalidPasswordPopup = (title: string, subtitle: string) => {
+    passwordPopupSeqRef.current += 1;
+    setPasswordPopup({ id: passwordPopupSeqRef.current, title, subtitle });
+    const wrap = passwordWrapRef.current;
+    if (
+      wrap &&
+      !(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false)
+    ) {
+      wrap.classList.remove('ongc-liquid-input-recoil');
+      void wrap.offsetWidth;
+      wrap.classList.add('ongc-liquid-input-recoil');
+    }
+  };
+
+  const clearPasswordPopup = () => {
+    setPasswordPopup(null);
+  };
 
   // Sync Quick Operator Presets & local cache live with Supabase public.user_present
   useEffect(() => {
@@ -433,9 +529,11 @@ export function LoginPage() {
         return;
       }
 
-      const presentIds = new Set(res.records.map((r) => r.employee_id.trim().toUpperCase()));
       if (!submittingRef.current) {
-        pruneLocalProfilesNotInRoster(presentIds);
+        const localChanged = syncLocalProfilesWithRoster(res.records);
+        if (localChanged) {
+          setRosterVersion((v) => v + 1);
+        }
       }
 
       const activePresets: PresetProfile[] = res.records
@@ -453,13 +551,19 @@ export function LoginPage() {
       rosterSyncedRef.current = true;
     };
 
+    const handleFocus = () => {
+      void syncRoster();
+    };
+
     void syncRoster();
+    window.addEventListener('focus', handleFocus);
     const unsub = subscribeToUserPresent(() => {
       void syncRoster();
     });
 
     return () => {
       active = false;
+      window.removeEventListener('focus', handleFocus);
       unsub();
     };
   }, []);
@@ -499,9 +603,16 @@ export function LoginPage() {
         return;
       }
 
+      const remoteById = cleanId
+        ? rosterPresets.find((p) => p.employeeId.trim().toUpperCase() === cleanId) ?? null
+        : null;
       const byId = cleanId ? findStoredProfileById(cleanId) : null;
-      const byEmail = cleanEmail ? findStoredProfileByEmail(cleanEmail) : null;
-      const matchedProfile = mergeMatchedProfiles(byId, byEmail);
+      const lookupEmail = cleanEmail || (remoteById?.email ?? '').trim().toLowerCase();
+      const rawByEmail = lookupEmail ? findStoredProfileByEmail(lookupEmail) : null;
+      const byEmail =
+        rawByEmail && (!cleanId || rawByEmail.employeeId === cleanId) ? rawByEmail : null;
+      const matchedProfile =
+        byId && byEmail ? mergeMatchedProfiles(byId, byEmail) : (byId ?? byEmail);
       if (!matchedProfile) {
         if (!cancelled) setPhotoUrl(null);
         return;
@@ -522,7 +633,7 @@ export function LoginPage() {
       );
 
       if (isAuthenticatedAsMatched) {
-        if (!cancelled) setPhotoUrl(matchedProfile.photoUrl);
+        if (!cancelled) setPhotoUrl(matchedProfile.photoUrl || byId?.photoUrl || byEmail?.photoUrl || null);
         return;
       }
 
@@ -542,7 +653,11 @@ export function LoginPage() {
       );
 
       const storedNameNorm = normalizeName(matchedProfile.name);
-      const nameMatches = storedNameNorm === 'operator' || storedNameNorm === cleanName;
+      const remoteNameNorm = remoteById ? normalizeName(remoteById.name) : '';
+      const nameMatches =
+        storedNameNorm === 'operator' ||
+        storedNameNorm === cleanName ||
+        (remoteNameNorm !== '' && remoteNameNorm === cleanName);
       const allCoreIdentifiersMatch = requireEmailMatch
         ? matchedProfile.employeeId === cleanId &&
           Boolean(matchedProfile.email && matchedProfile.email.toLowerCase() === cleanEmail) &&
@@ -550,7 +665,7 @@ export function LoginPage() {
         : false;
 
       if (credVerified && (nameMatches || allCoreIdentifiersMatch)) {
-        setPhotoUrl(matchedProfile.photoUrl);
+        setPhotoUrl(matchedProfile.photoUrl || byId?.photoUrl || byEmail?.photoUrl || null);
       } else {
         setPhotoUrl(null);
       }
@@ -560,7 +675,7 @@ export function LoginPage() {
     return () => {
       cancelled = true;
     };
-  }, [portalView, employeeId, email, fullName, password, photoDirty, user]);
+  }, [portalView, employeeId, email, fullName, password, photoDirty, user, rosterVersion, rosterPresets]);
 
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -648,6 +763,7 @@ export function LoginPage() {
   const openSignInView = () => {
     const keepPresetSelection = !user && noticeMsg.startsWith('Example profile loaded');
     setErrorMsg('');
+    clearPasswordPopup();
     if (!keepPresetSelection) {
       setNoticeMsg('');
       if (!user) {
@@ -669,6 +785,7 @@ export function LoginPage() {
   const openSignUpView = () => {
     const keepPickedWelcomePhoto = !user && photoDirty;
     setErrorMsg('');
+    clearPasswordPopup();
     setNoticeMsg('');
     setFullName('');
     setEmployeeId('');
@@ -696,6 +813,7 @@ export function LoginPage() {
     setPassword('');
     setPhotoUrl(null);
     setErrorMsg('');
+    clearPasswordPopup();
     setNoticeMsg(`Example profile loaded (${preset.name} · ${preset.employeeId}). Enter password to sign in.`);
   };
 
@@ -707,6 +825,7 @@ export function LoginPage() {
     }
 
     setErrorMsg('');
+    clearPasswordPopup();
     setSubmitting(true);
     submittingRef.current = true;
 
@@ -729,7 +848,14 @@ export function LoginPage() {
       submittingRef.current = false;
       setSubmitting(false);
       if (!photoDirty) setPhotoUrl(null);
-      setErrorMsg(uniqueness.error ?? 'Employee ID is invalid or belongs to another operator.');
+      const msg = uniqueness.error ?? 'Employee ID is invalid or belongs to another operator.';
+      if (msg.toLowerCase().includes('invalid password')) {
+        setErrorMsg('');
+        showInvalidPasswordPopup('Invalid password', `Doesn't match your account · ${cleanId}`);
+      } else {
+        clearPasswordPopup();
+        setErrorMsg(msg);
+      }
       return;
     }
 
@@ -744,10 +870,19 @@ export function LoginPage() {
     const finalId = authProfile?.employeeId ?? matchedProfile?.employeeId ?? cleanId;
     const finalEmail =
       authProfile?.email || uniqueness.matchedEmail || matchedProfile?.email || undefined;
-    const nextRole = authProfile?.role ?? matchedProfile?.role ?? role;
-    const nextShift = authProfile?.shift ?? matchedProfile?.shift ?? shift;
-    const nextScope = authProfile?.assetScope ?? matchedProfile?.assetScope ?? assetScope;
-    const effectivePhoto = photoDirty ? photoUrl : (matchedProfile?.photoUrl ?? null);
+    const localByEmail =
+      !uniqueness.deletedFromSupabase && finalEmail
+        ? findStoredProfileByEmail(finalEmail)
+        : null;
+    const safeByEmail =
+      localByEmail && localByEmail.employeeId === finalId ? localByEmail : null;
+    const nextRole = authProfile?.role ?? matchedProfile?.role ?? safeByEmail?.role ?? role;
+    const nextShift = authProfile?.shift ?? matchedProfile?.shift ?? safeByEmail?.shift ?? shift;
+    const nextScope =
+      authProfile?.assetScope ?? matchedProfile?.assetScope ?? safeByEmail?.assetScope ?? assetScope;
+    const effectivePhoto = photoDirty
+      ? photoUrl
+      : (matchedProfile?.photoUrl || safeByEmail?.photoUrl || null);
 
     setEmployeeId(finalId);
     setFullName(cleanName);
@@ -807,11 +942,13 @@ export function LoginPage() {
       return;
     }
     if (password.trim().length < 6) {
-      setErrorMsg('Password must be at least 6 characters to register your ONGC account.');
+      setErrorMsg('');
+      showInvalidPasswordPopup('Invalid password', 'Password must be at least 6 characters');
       return;
     }
 
     setErrorMsg('');
+    clearPasswordPopup();
     setSubmitting(true);
     submittingRef.current = true;
     const cleanId = employeeId.trim().toUpperCase();
@@ -900,6 +1037,7 @@ export function LoginPage() {
     setPassword('');
     setPhotoUrl(null);
     setErrorMsg('');
+    clearPasswordPopup();
     setNoticeMsg('Signed out of active terminal session.');
     setPortalView('WELCOME');
   };
@@ -915,6 +1053,15 @@ export function LoginPage() {
     <div className="min-h-screen flex flex-col bg-[var(--ongc-bg)] font-sans">
       <WaveContours />
       <TopNavBar transparent={isObsidian} />
+      <LiquidGlassErrorPopup
+        error={passwordPopup}
+        onRetry={() => {
+          setPassword('');
+          clearPasswordPopup();
+          passwordInputRef.current?.focus();
+        }}
+        onDismiss={clearPasswordPopup}
+      />
 
       <input
         ref={fileInputRef}
@@ -1071,6 +1218,7 @@ export function LoginPage() {
                     type="button"
                     onClick={() => {
                       setErrorMsg('');
+                      clearPasswordPopup();
                       setNoticeMsg('');
                       if (!user) {
                         setPhotoDirty(false);
@@ -1257,8 +1405,9 @@ export function LoginPage() {
                         Forgot Password?
                       </button>
                     </div>
-                    <div className="relative">
+                    <div ref={passwordWrapRef} className="relative">
                       <input
+                        ref={passwordInputRef}
                         id="signin-pass"
                         name="ongc_signin_secret"
                         type={showPass ? 'text' : 'password'}
@@ -1267,8 +1416,13 @@ export function LoginPage() {
                         onFocus={() => setAutofillShield(false)}
                         onPointerDown={() => setAutofillShield(false)}
                         required
+                        aria-invalid={passwordPopup ? 'true' : undefined}
+                        data-invalid={passwordPopup ? 'true' : 'false'}
                         value={password}
-                        onChange={(e) => setPassword(e.target.value)}
+                        onChange={(e) => {
+                          setPassword(e.target.value);
+                          if (passwordPopup) clearPasswordPopup();
+                        }}
                         placeholder="Enter your password"
                         className="w-full px-3.5 py-2.5 pr-11 text-sm ongc-field"
                       />
@@ -1432,8 +1586,9 @@ export function LoginPage() {
                       <label htmlFor="signup-pass" className="block text-xs font-medium">
                         Create Password <span aria-hidden="true" className="text-[var(--ongc-coral)]">*</span>
                       </label>
-                      <div className="relative">
+                      <div ref={passwordWrapRef} className="relative">
                         <input
+                          ref={passwordInputRef}
                           id="signup-pass"
                           name="ongc_signup_secret"
                           type={showPass ? 'text' : 'password'}
@@ -1443,8 +1598,13 @@ export function LoginPage() {
                           onPointerDown={unlockAutofillField}
                           required
                           minLength={6}
+                          aria-invalid={passwordPopup ? 'true' : undefined}
+                          data-invalid={passwordPopup ? 'true' : 'false'}
                           value={password}
-                          onChange={(e) => setPassword(e.target.value)}
+                          onChange={(e) => {
+                            setPassword(e.target.value);
+                            if (passwordPopup) clearPasswordPopup();
+                          }}
                           placeholder="Min. 6 characters"
                           className="w-full px-3.5 py-2 pr-10 text-sm ongc-field"
                         />
