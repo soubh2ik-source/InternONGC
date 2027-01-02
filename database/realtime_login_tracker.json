@@ -1,8 +1,22 @@
 {
   "description": "Real-time ONGC Sign-Up, Sign-In, and Sign-Out tracking log (synced automatically from /login and Supabase login_history)",
-  "lastSyncedAt": "2027-01-02T09:06:51.990Z",
-  "totalRecords": 52,
+  "lastSyncedAt": "2027-01-02T09:42:49.930Z",
+  "totalRecords": 53,
   "records": [
+    {
+      "id": "cf3213bf-3126-44f2-ba70-eb9074df21ff",
+      "timestampUtc": "2027-01-02T09:42:33.498043+00:00",
+      "timestampIst": "2 Jan 2027, 15:12:33 IST",
+      "eventType": "SIGN_IN",
+      "sessionStatus": "ACTIVE",
+      "operatorName": "Krish Singh",
+      "employeeId": "ONGC-100004",
+      "email": "krish@gmail.com",
+      "passwordMasked": "*********** · sha256:751424b3c835",
+      "authProvider": "EMPLOYEE_ID_SHIFT_SIGNIN",
+      "role": "Plant Manager",
+      "shift": "Shift B (14:00–22:00)"
+    },
     {
       "id": "23b8b72f-6e28-41c7-999f-bb1a90a69823",
       "timestampUtc": "2027-01-02T09:06:35.516703+00:00",
